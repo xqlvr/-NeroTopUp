@@ -1,0 +1,63 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main, 'feature/**']
+    paths: ['backend/**', 'assets/catalog.json', '.github/workflows/backend-ci.yml']
+  pull_request:
+    paths: ['backend/**', 'assets/catalog.json', '.github/workflows/backend-ci.yml']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: nerofy_test
+          POSTGRES_USER: nerofy
+          POSTGRES_PASSWORD: nerofy
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U nerofy -d nerofy_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: nerofy_test
+      DB_USERNAME: nerofy
+      DB_PASSWORD: nerofy
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_pgsql, pgsql, intl
+          tools: composer
+          coverage: none
+
+      - name: Bootstrap Laravel (skeleton + Sanctum, file Nerofy tidak ditimpa)
+        run: bash setup.sh
+
+      - name: Verifikasi bootstrap selesai (WAJIB sebelum tes)
+        run: |
+          test -f artisan && test -f vendor/autoload.php
+          composer show laravel/sanctum > /dev/null
+          php artisan --version
+
+      - name: Syntax check
+        run: find app routes config database tests bootstrap -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+
+      - name: Style (Pint, informasional)
+        continue-on-error: true
+        run: vendor/bin/pint --test
+
+      - name: Tests
+        run: php artisan test
