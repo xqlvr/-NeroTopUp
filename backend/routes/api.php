@@ -10,6 +10,13 @@ Route::prefix('v1')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::post('otp/request', [AuthController::class, 'requestOtp']);
         Route::post('otp/verify', [AuthController::class, 'verifyOtp']);
+        Route::post('refresh', [AuthController::class, 'refresh']);
+        Route::post('logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+    });
+
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::get('me', [AuthController::class, 'me']);
+        Route::patch('me', [AuthController::class, 'updateMe']);
     });
 
     Route::prefix('catalog')->middleware('etag')->group(function () {

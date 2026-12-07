@@ -148,4 +148,40 @@ class AuthController extends Controller
             ]);
         });
     }
+
+    public function refresh(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'refresh_token' => ['required', 'string', 'size:64'],
+            'device_name' => ['nullable', 'string', 'max:60'],
+        ]);
+        $res = $this->tokens->rotate($data['refresh_token'], $data['device_name'] ?? null, $request);
+        if (isset($res['error'])) {
+            return $this->err($res['error'], $res['error'] === 'refresh_reused'
+                ? 'Token dipakai ulang. Semua sesi pada rantai ini dicabut; silakan masuk lagi.'
+                : 'Token tidak valid atau kedaluwarsa.', 401);
+        }
+
+        return response()->json(['tokens' => $res['tokens']]);
+    }
+
+    public function logout(Request $request)
+    {
+        $this->tokens->revokeByAccessToken($request->user()->currentAccessToken());
+
+        return response()->noContent();
+    }
+
+    public function me(Request $request): JsonResponse
+    {
+        return response()->json(['user' => $this->userArr($request->user())]);
+    }
+
+    public function updateMe(Request $request): JsonResponse
+    {
+        $data = $request->validate(['name' => ['required', 'string', 'min:2', 'max:60']]);
+        $request->user()->update(['name' => trim($data['name'])]);
+
+        return response()->json(['user' => $this->userArr($request->user()->fresh())]);
+    }
 }
