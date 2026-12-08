@@ -1,0 +1,53 @@
+[
+ {
+  "id": "mobilelegends",
+  "name": "Mobile Legends",
+  "cat": "MOBA",
+  "d": "Top up",
+  "idl": "User ID",
+  "idr": "^\\d{6,12}$",
+  "srv": 1,
+  "pop": 1,
+  "c": 4282874088,
+  "p": [
+   [
+    "50 + 50 Bonus Diamonds",
+    14000,
+    0
+   ],
+   [
+    "Starlight Member",
+    150000,
+    1
+   ],
+   [
+    "86 Diamonds",
+    22000,
+    2
+   ],
+   [
+    "172 Diamonds",
+    44000,
+    2
+   ]
+  ]
+ },
+ {
+  "id": "tinygame",
+  "name": "Tiny Game",
+  "cat": "Kasual",
+  "d": "x",
+  "idl": "User ID",
+  "idr": "^\\d{6,12}$",
+  "srv": 0,
+  "pop": 0,
+  "c": 4281558681,
+  "p": [
+   [
+    "100 Coins",
+    10000,
+    2
+   ]
+  ]
+ }
+]
