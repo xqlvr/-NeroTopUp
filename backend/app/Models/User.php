@@ -13,7 +13,7 @@ class User extends Model implements AuthenticatableContract
 
     public const ROLES = ['customer', 'admin', 'finance'];
 
-    protected $fillable = ['name', 'email', 'role'];
+    protected $fillable = ['name', 'email', 'role', 'last_login_at', 'email_verified_at'];
 
     protected $casts = ['email_verified_at' => 'datetime', 'last_login_at' => 'datetime'];
 
