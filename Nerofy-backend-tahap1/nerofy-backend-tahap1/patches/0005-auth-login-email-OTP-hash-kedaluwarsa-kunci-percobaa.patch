@@ -1,0 +1,664 @@
+From 6376a2939eacedb2a7560b1286061410fd0ca30c Mon Sep 17 00:00:00 2001
+From: Nerofy Dev <dev@nerofy.local>
+Date: Mon, 7 Dec 2026 22:48:19 +0000
+Subject: [PATCH 5/7] auth: login email + OTP (hash, kedaluwarsa, kunci
+ percobaan, rate limit per email & IP, nama di login pertama), TokenService,
+ konfigurasi mail produksi
+
+---
+ backend/.env.production.example               |  31 ++++
+ .../Http/Controllers/Api/AuthController.php   | 151 +++++++++++++++++
+ backend/app/Mail/OtpMail.php                  |  29 ++++
+ backend/app/Services/OtpService.php           |  58 +++++++
+ backend/app/Services/TokenService.php         |  96 +++++++++++
+ backend/resources/views/emails/otp.blade.php  |   4 +
+ backend/routes/api.php                        |   6 +
+ backend/tests/Feature/OtpAuthTest.php         | 157 ++++++++++++++++++
+ backend/tests/Support/AuthHelpers.php         |  38 +++++
+ 9 files changed, 570 insertions(+)
+ create mode 100644 backend/.env.production.example
+ create mode 100644 backend/app/Http/Controllers/Api/AuthController.php
+ create mode 100644 backend/app/Mail/OtpMail.php
+ create mode 100644 backend/app/Services/OtpService.php
+ create mode 100644 backend/app/Services/TokenService.php
+ create mode 100644 backend/resources/views/emails/otp.blade.php
+ create mode 100644 backend/tests/Feature/OtpAuthTest.php
+ create mode 100644 backend/tests/Support/AuthHelpers.php
+
+diff --git a/backend/.env.production.example b/backend/.env.production.example
+new file mode 100644
+index 0000000..e12025e
+--- /dev/null
++++ b/backend/.env.production.example
+@@ -0,0 +1,31 @@
++APP_NAME=Nerofy
++APP_ENV=production
++APP_DEBUG=false
++APP_URL=https://api.nerofy.example
++# Di belakang load balancer/CDN: isi IP proxy (pisah koma) atau * bila hanya proxy tepercaya yang bisa menjangkau app.
++TRUSTED_PROXIES=
++
++DB_CONNECTION=pgsql
++DB_HOST=
++DB_PORT=5432
++DB_DATABASE=nerofy
++DB_USERNAME=
++DB_PASSWORD=
++CACHE_STORE=redis
++SESSION_DRIVER=array
++QUEUE_CONNECTION=redis
++
++# ---- Email OTP (WAJIB diisi; MAIL_MAILER=log/array berarti OTP tidak sampai ke pengguna) ----
++# Pilih satu penyedia: SMTP (di bawah), atau MAIL_MAILER=ses / resend / postmark sesuai dokumentasi Laravel.
++MAIL_MAILER=smtp
++MAIL_HOST=smtp.example.com
++MAIL_PORT=587
++MAIL_ENCRYPTION=tls
++MAIL_USERNAME=
++MAIL_PASSWORD=
++MAIL_FROM_ADDRESS=no-reply@nerofy.example
++MAIL_FROM_NAME=Nerofy
++# Siapkan SPF, DKIM, dan DMARC untuk domain pengirim agar email OTP tidak masuk spam.
++
++PAYMENT_DRIVER=mock
++SUPPLIER_DRIVER=mock
+diff --git a/backend/app/Http/Controllers/Api/AuthController.php b/backend/app/Http/Controllers/Api/AuthController.php
+new file mode 100644
+index 0000000..22272e7
+--- /dev/null
++++ b/backend/app/Http/Controllers/Api/AuthController.php
+@@ -0,0 +1,151 @@
++<?php
++
++namespace App\Http\Controllers\Api;
++
++use App\Http\Controllers\Controller;
++use App\Mail\OtpMail;
++use App\Models\AuditLog;
++use App\Models\OtpCode;
++use App\Models\User;
++use App\Services\OtpService;
++use App\Services\TokenService;
++use Illuminate\Http\JsonResponse;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Log;
++use Illuminate\Support\Facades\Mail;
++use Illuminate\Support\Facades\RateLimiter;
++use Illuminate\Support\Str;
++use Throwable;
++
++class AuthController extends Controller
++{
++    public function __construct(private OtpService $otp, private TokenService $tokens)
++    {
++    }
++
++    private function err(string $code, string $message, int $status, array $extra = []): JsonResponse
++    {
++        return response()->json(['error' => ['code' => $code, 'message' => $message] + $extra], $status);
++    }
++
++    /** @param array<int, array{0: string, 1: array{max: int, decay: int}}> $limits */
++    private function limited(array $limits): ?JsonResponse
++    {
++        foreach ($limits as [$key, $cfg]) {
++            if (RateLimiter::tooManyAttempts($key, $cfg['max'])) {
++                $s = RateLimiter::availableIn($key);
++
++                return $this->err('rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.', 429, ['retry_after' => $s])
++                    ->header('Retry-After', (string) $s);
++            }
++        }
++
++        return null;
++    }
++
++    private function hit(array $limits): void
++    {
++        foreach ($limits as [$key, $cfg]) {
++            RateLimiter::hit($key, $cfg['decay']);
++        }
++    }
++
++    protected function userArr(User $u): array
++    {
++        return ['id' => $u->id, 'email' => $u->email, 'name' => $u->name, 'role' => $u->role];
++    }
++
++    public function requestOtp(Request $request): JsonResponse
++    {
++        $request->merge(['email' => Str::lower(trim((string) $request->input('email')))]);
++        $email = $request->validate(['email' => ['required', 'email:rfc', 'max:190']])['email'];
++
++        if (! $this->otp->mailerIsSafe()) {
++            Log::critical('OTP tidak dikirim: MAIL_MAILER tidak aman untuk produksi (log/array).');
++
++            return $this->err('mail_not_configured', 'Layanan email belum dikonfigurasi.', 503);
++        }
++
++        $limits = [
++            ['otp:req:email:'.sha1($email), config('nerofy.otp.request_per_email')],
++            ['otp:req:ip:'.$request->ip(), config('nerofy.otp.request_per_ip')],
++        ];
++        if ($r = $this->limited($limits)) {
++            return $r;
++        }
++        $this->hit($limits);
++
++        $ttl = (int) config('nerofy.otp.ttl_minutes');
++        $code = $this->otp->issue($email, $request->ip());
++        try {
++            Mail::to($email)->send(new OtpMail($code, $ttl));
++        } catch (Throwable $e) {
++            // Jangan log pesan/transkrip SMTP (bisa memuat isi email = kode). Catat jenis galat saja.
++            OtpCode::where('email', $email)->whereNull('consumed_at')->update(['consumed_at' => now()]);
++            Log::error('otp.mail_failed', ['email_sha1' => sha1($email), 'exception' => get_class($e)]);
++
++            return $this->err('mail_failed', 'Email gagal dikirim. Coba lagi.', 503);
++        }
++
++        return response()->json(['message' => 'Kode verifikasi dikirim ke email Anda.', 'expires_in' => $ttl * 60], 202);
++    }
++
++    public function verifyOtp(Request $request): JsonResponse
++    {
++        $request->merge(['email' => Str::lower(trim((string) $request->input('email')))]);
++        $data = $request->validate([
++            'email' => ['required', 'email:rfc', 'max:190'],
++            'code' => ['required', 'digits:6'],
++            'name' => ['nullable', 'string', 'min:2', 'max:60'],
++            'device_name' => ['nullable', 'string', 'max:60'],
++        ]);
++        $email = $data['email'];
++
++        $limits = [
++            ['otp:ver:email:'.sha1($email), config('nerofy.otp.verify_per_email')],
++            ['otp:ver:ip:'.$request->ip(), config('nerofy.otp.verify_per_ip')],
++        ];
++        if ($r = $this->limited($limits)) {
++            return $r;
++        }
++        $this->hit($limits);
++
++        return DB::transaction(function () use ($data, $email, $request) {
++            $otp = OtpCode::where('email', $email)->whereNull('consumed_at')->latest('id')->lockForUpdate()->first();
++            if (! $otp) {
++                return $this->err('otp_invalid', 'Kode salah atau sudah dipakai.', 422);
++            }
++            if ($otp->expires_at->isPast()) {
++                return $this->err('otp_expired', 'Kode sudah kedaluwarsa. Minta kode baru.', 422);
++            }
++            if ($otp->attempts >= (int) config('nerofy.otp.max_attempts')) {
++                return $this->err('otp_locked', 'Terlalu banyak kode salah. Minta kode baru.', 429);
++            }
++            if (! hash_equals($otp->code_hash, $this->otp->hash($email, $data['code']))) {
++                $otp->increment('attempts');
++
++                return $this->err('otp_invalid', 'Kode salah atau sudah dipakai.', 422);
++            }
++
++            $user = User::where('email', $email)->first();
++            if (! $user) {
++                if (blank($data['name'] ?? null)) {
++                    // Kode masih berlaku: klien cukup mengirim ulang dengan nama.
++                    return $this->err('name_required', 'Login pertama: nama wajib diisi.', 422);
++                }
++                $user = User::create(['email' => $email, 'name' => trim($data['name']), 'role' => 'customer']);
++                AuditLog::record('auth.register', $user->id, [], $request->ip());
++            }
++
++            $otp->update(['consumed_at' => now()]);
++            $user->update(['last_login_at' => now(), 'email_verified_at' => $user->email_verified_at ?? now()]);
++            AuditLog::record('auth.login', $user->id, [], $request->ip());
++
++            return response()->json([
++                'user' => $this->userArr($user),
++                'tokens' => $this->tokens->issue($user, $data['device_name'] ?? null, $request),
++            ]);
++        });
++    }
++}
+diff --git a/backend/app/Mail/OtpMail.php b/backend/app/Mail/OtpMail.php
+new file mode 100644
+index 0000000..755b0aa
+--- /dev/null
++++ b/backend/app/Mail/OtpMail.php
+@@ -0,0 +1,29 @@
++<?php
++
++namespace App\Mail;
++
++use Illuminate\Bus\Queueable;
++use Illuminate\Mail\Mailable;
++use Illuminate\Mail\Mailables\Content;
++use Illuminate\Mail\Mailables\Envelope;
++use Illuminate\Queue\SerializesModels;
++
++class OtpMail extends Mailable
++{
++    use Queueable, SerializesModels;
++
++    public function __construct(public string $code, public int $ttlMinutes)
++    {
++    }
++
++    public function envelope(): Envelope
++    {
++        // Kode TIDAK boleh ada di subjek (muncul di log, notifikasi, dan pratinjau).
++        return new Envelope(subject: 'Kode masuk Nerofy');
++    }
++
++    public function content(): Content
++    {
++        return new Content(text: 'emails.otp');
++    }
++}
+diff --git a/backend/app/Services/OtpService.php b/backend/app/Services/OtpService.php
+new file mode 100644
+index 0000000..c69e953
+--- /dev/null
++++ b/backend/app/Services/OtpService.php
+@@ -0,0 +1,58 @@
++<?php
++
++namespace App\Services;
++
++use App\Models\OtpCode;
++
++class OtpService
++{
++    /** HMAC dengan APP_KEY: kode tidak pernah disimpan sebagai teks biasa. */
++    public function hash(string $email, string $code): string
++    {
++        return hash_hmac('sha256', $email.'|'.$code, (string) config('app.key'));
++    }
++
++    /**
++     * Kode OTP tidak boleh sampai ke log. Di produksi, mailer log/array ditolak, juga bila tersembunyi
++     * di dalam failover/roundrobin.
++     */
++    public function mailerIsSafe(): bool
++    {
++        if (! app()->isProduction()) {
++            return true;
++        }
++        $queue = [(string) config('mail.default')];
++        $seen = [];
++        while ($queue) {
++            $name = array_shift($queue);
++            if (isset($seen[$name])) {
++                continue;
++            }
++            $seen[$name] = true;
++            $transport = (string) config("mail.mailers.$name.transport", $name);
++            if (in_array($name, ['log', 'array'], true) || in_array($transport, ['log', 'array'], true)) {
++                return false;
++            }
++            if (in_array($transport, ['failover', 'roundrobin'], true)) {
++                $queue = array_merge($queue, (array) config("mail.mailers.$name.mailers", []));
++            }
++        }
++
++        return true;
++    }
++
++    /** Menerbitkan kode baru dan membatalkan kode lama yang belum dipakai. */
++    public function issue(string $email, ?string $ip): string
++    {
++        OtpCode::where('email', $email)->whereNull('consumed_at')->update(['consumed_at' => now()]);
++        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
++        OtpCode::create([
++            'email' => $email,
++            'code_hash' => $this->hash($email, $code),
++            'expires_at' => now()->addMinutes((int) config('nerofy.otp.ttl_minutes')),
++            'ip' => $ip,
++        ]);
++
++        return $code;
++    }
++}
+diff --git a/backend/app/Services/TokenService.php b/backend/app/Services/TokenService.php
+new file mode 100644
+index 0000000..5512015
+--- /dev/null
++++ b/backend/app/Services/TokenService.php
+@@ -0,0 +1,96 @@
++<?php
++
++namespace App\Services;
++
++use App\Models\AuditLog;
++use App\Models\RefreshToken;
++use App\Models\User;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Crypt;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Str;
++use Laravel\Sanctum\PersonalAccessToken;
++
++/**
++ * Access token = Sanctum (umur pendek). Refresh token = acak 64 karakter, DISIMPAN SEBAGAI HASH (sha256),
++ * berputar tiap dipakai. Pemakaian ulang token lama DI DALAM jendela toleransi (default 15 dtk) mengembalikan
++ * hasil yang sama; di luar jendela seluruh rantai (family) dicabut dan dicatat di audit_logs.
++ */
++class TokenService
++{
++    public function issue(User $user, ?string $device, Request $request, ?string $familyId = null, ?int $parentId = null): array
++    {
++        $accessExp = now()->addMinutes((int) config('nerofy.tokens.access_ttl_minutes'));
++        $refreshExp = now()->addDays((int) config('nerofy.tokens.refresh_ttl_days'));
++        $access = $user->createToken($device ?: 'app', ['*'], $accessExp);
++        $plain = Str::random(64);
++
++        RefreshToken::create([
++            'user_id' => $user->id,
++            'family_id' => $familyId ?? (string) Str::uuid(),
++            'parent_id' => $parentId,
++            'token_hash' => hash('sha256', $plain),
++            'access_token_id' => $access->accessToken->id,
++            'expires_at' => $refreshExp,
++            'ip' => $request->ip(),
++            'user_agent' => Str::limit((string) $request->userAgent(), 250, ''),
++        ]);
++
++        return [
++            'token_type' => 'Bearer',
++            'access_token' => $access->plainTextToken,
++            'access_expires_at' => $accessExp->toIso8601String(),
++            'refresh_token' => $plain,
++            'refresh_expires_at' => $refreshExp->toIso8601String(),
++        ];
++    }
++
++    /** @return array{error: string}|array{tokens: array, replayed?: bool} */
++    public function rotate(string $plain, ?string $device, Request $request): array
++    {
++        return DB::transaction(function () use ($plain, $device, $request) {
++            $rt = RefreshToken::where('token_hash', hash('sha256', $plain))->lockForUpdate()->first();
++            if (! $rt || $rt->revoked_at) {
++                return ['error' => 'refresh_invalid'];
++            }
++            if ($rt->used_at) {
++                $grace = (int) config('nerofy.tokens.refresh_grace_seconds');
++                if ($rt->rotated_payload && $rt->used_at->gt(now()->subSeconds($grace))) {
++                    // Di dalam jendela toleransi (jaringan putus / permintaan paralel): hasil yang SAMA, bukan serangan.
++                    AuditLog::record('auth.refresh_replay', $rt->user_id, ['family' => $rt->family_id], $request->ip());
++
++                    return ['tokens' => json_decode(Crypt::decryptString($rt->rotated_payload), true), 'replayed' => true];
++                }
++                // Di luar jendela: pemakaian ulang token lama -> cabut seluruh rantai.
++                $this->revokeFamily($rt->family_id);
++                AuditLog::record('auth.refresh_reuse', $rt->user_id, ['family' => $rt->family_id], $request->ip());
++
++                return ['error' => 'refresh_reused'];
++            }
++            if ($rt->expires_at->isPast()) {
++                return ['error' => 'refresh_invalid'];
++            }
++
++            $rt->update(['used_at' => now()]);
++            PersonalAccessToken::whereKey($rt->access_token_id)->delete();
++            $tokens = $this->issue($rt->user, $device, $request, $rt->family_id, $rt->id);
++            $rt->update(['rotated_payload' => Crypt::encryptString(json_encode($tokens))]);
++
++            return ['tokens' => $tokens];
++        });
++    }
++
++    public function revokeFamily(string $familyId): void
++    {
++        $ids = RefreshToken::where('family_id', $familyId)->pluck('access_token_id')->filter()->all();
++        PersonalAccessToken::whereIn('id', $ids)->delete();
++        RefreshToken::where('family_id', $familyId)->whereNull('revoked_at')->update(['revoked_at' => now()]);
++        RefreshToken::where('family_id', $familyId)->update(['rotated_payload' => null]);
++    }
++
++    public function revokeByAccessToken(PersonalAccessToken $token): void
++    {
++        $rt = RefreshToken::where('access_token_id', $token->id)->first();
++        $rt ? $this->revokeFamily($rt->family_id) : $token->delete();
++    }
++}
+diff --git a/backend/resources/views/emails/otp.blade.php b/backend/resources/views/emails/otp.blade.php
+new file mode 100644
+index 0000000..79ab119
+--- /dev/null
++++ b/backend/resources/views/emails/otp.blade.php
+@@ -0,0 +1,4 @@
++Kode masuk Nerofy Anda: {{ $code }}
++
++Berlaku {{ $ttlMinutes }} menit. Jangan bagikan kode ini kepada siapa pun, termasuk yang mengaku dari Nerofy.
++Jika Anda tidak meminta kode ini, abaikan email ini.
+diff --git a/backend/routes/api.php b/backend/routes/api.php
+index de39253..1271a40 100644
+--- a/backend/routes/api.php
++++ b/backend/routes/api.php
+@@ -1,11 +1,17 @@
+ <?php
+ 
++use App\Http\Controllers\Api\AuthController;
+ use App\Http\Controllers\Api\CatalogController;
+ use Illuminate\Support\Facades\Route;
+ 
+ Route::prefix('v1')->group(function () {
+     Route::get('health', fn () => response()->json(['status' => 'ok', 'time' => now()->toIso8601String()]));
+ 
++    Route::prefix('auth')->group(function () {
++        Route::post('otp/request', [AuthController::class, 'requestOtp']);
++        Route::post('otp/verify', [AuthController::class, 'verifyOtp']);
++    });
++
+     Route::prefix('catalog')->middleware('etag')->group(function () {
+         Route::get('categories', [CatalogController::class, 'categories']);
+         Route::get('games', [CatalogController::class, 'games']);
+diff --git a/backend/tests/Feature/OtpAuthTest.php b/backend/tests/Feature/OtpAuthTest.php
+new file mode 100644
+index 0000000..0243b63
+--- /dev/null
++++ b/backend/tests/Feature/OtpAuthTest.php
+@@ -0,0 +1,157 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Models\OtpCode;
++use App\Mail\OtpMail;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Mail;
++use Tests\Support\AuthHelpers;
++use Tests\TestCase;
++
++class OtpAuthTest extends TestCase
++{
++    use AuthHelpers, RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++        Mail::fake();
++    }
++
++    private function verify(array $body)
++    {
++        return $this->postJson('/api/v1/auth/otp/verify', $body);
++    }
++
++    public function test_first_login_requires_name_then_creates_user(): void
++    {
++        $email = 'new@example.com';
++        $code = $this->otpCode($email);
++
++        $this->verify(['email' => $email, 'code' => $code])->assertStatus(422)->assertJsonPath('error.code', 'name_required');
++        $this->assertDatabaseMissing('users', ['email' => $email]);
++
++        $this->verify(['email' => $email, 'code' => $code, 'name' => 'Budi'])->assertOk()
++            ->assertJsonPath('user.name', 'Budi')->assertJsonPath('user.role', 'customer')
++            ->assertJsonStructure(['tokens' => ['access_token', 'refresh_token', 'access_expires_at', 'refresh_expires_at']]);
++        $this->assertDatabaseHas('users', ['email' => $email, 'role' => 'customer']);
++    }
++
++    public function test_returning_user_does_not_need_name(): void
++    {
++        $this->login('back@example.com', 'Siti');
++        $code = $this->otpCode('back@example.com');
++        $this->verify(['email' => 'back@example.com', 'code' => $code])->assertOk()->assertJsonPath('user.name', 'Siti');
++    }
++
++    public function test_code_cannot_be_reused(): void
++    {
++        $code = $this->otpCode('once@example.com');
++        $this->verify(['email' => 'once@example.com', 'code' => $code, 'name' => 'Ani'])->assertOk();
++        $this->verify(['email' => 'once@example.com', 'code' => $code, 'name' => 'Ani'])->assertStatus(422)->assertJsonPath('error.code', 'otp_invalid');
++    }
++
++    public function test_wrong_code_locks_after_max_attempts(): void
++    {
++        $code = $this->otpCode('lock@example.com');
++        $wrong = $code === '000000' ? '111111' : '000000';
++        for ($i = 0; $i < 5; $i++) {
++            $this->verify(['email' => 'lock@example.com', 'code' => $wrong, 'name' => 'X1'])->assertStatus(422)->assertJsonPath('error.code', 'otp_invalid');
++        }
++        $this->verify(['email' => 'lock@example.com', 'code' => $code, 'name' => 'X1'])->assertStatus(429)->assertJsonPath('error.code', 'otp_locked');
++    }
++
++    public function test_expired_code_is_rejected(): void
++    {
++        $code = $this->otpCode('old@example.com');
++        $this->travel(6)->minutes();
++        $this->verify(['email' => 'old@example.com', 'code' => $code, 'name' => 'Old'])->assertStatus(422)->assertJsonPath('error.code', 'otp_expired');
++    }
++
++    public function test_new_code_invalidates_previous_one(): void
++    {
++        $first = $this->otpCode('two@example.com');
++        $second = $this->otpCode('two@example.com');
++        $this->assertNotSame($first, $second);
++        $this->verify(['email' => 'two@example.com', 'code' => $first, 'name' => 'Two'])->assertStatus(422);
++        $this->verify(['email' => 'two@example.com', 'code' => $second, 'name' => 'Two'])->assertOk();
++    }
++
++    public function test_code_is_stored_hashed(): void
++    {
++        $code = $this->otpCode('hash@example.com');
++        $row = OtpCode::first();
++        $this->assertNotSame($code, $row->code_hash);
++        $this->assertSame(64, strlen($row->code_hash));
++    }
++
++    public function test_request_is_rate_limited_per_email(): void
++    {
++        for ($i = 0; $i < 3; $i++) {
++            $this->postJson('/api/v1/auth/otp/request', ['email' => 'spam@example.com'])->assertStatus(202);
++        }
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'spam@example.com'])
++            ->assertStatus(429)->assertJsonPath('error.code', 'rate_limited')->assertHeader('Retry-After');
++        // email lain dari IP yang sama masih boleh
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'other@example.com'])->assertStatus(202);
++    }
++
++    public function test_request_is_rate_limited_per_ip(): void
++    {
++        config(['nerofy.otp.request_per_ip.max' => 2]);
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'a1@example.com'])->assertStatus(202);
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'a2@example.com'])->assertStatus(202);
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'a3@example.com'])->assertStatus(429)->assertJsonPath('error.code', 'rate_limited');
++    }
++
++    public function test_request_validates_email(): void
++    {
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'bukan-email'])->assertStatus(422)->assertJsonPath('error.code', 'validation_error');
++    }
++
++    public function test_email_is_normalised(): void
++    {
++        $this->postJson('/api/v1/auth/otp/request', ['email' => '  MiXed@Example.COM '])->assertStatus(202);
++        $this->assertDatabaseHas('otp_codes', ['email' => 'mixed@example.com']);
++    }
++
++    public function test_subject_does_not_contain_the_code(): void
++    {
++        $code = $this->otpCode('subj@example.com');
++        Mail::assertSent(OtpMail::class, fn (OtpMail $m) => ! str_contains($m->envelope()->subject, $code));
++    }
++
++    public function test_production_refuses_log_or_array_mailer_and_sends_nothing(): void
++    {
++        $this->app['env'] = 'production'; // mail.default = array di phpunit.xml
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'prod@example.com'])
++            ->assertStatus(503)->assertJsonPath('error.code', 'mail_not_configured');
++        Mail::assertNothingSent();
++        $this->assertSame(0, OtpCode::count());
++    }
++
++    public function test_production_refuses_failover_that_contains_log(): void
++    {
++        $this->app['env'] = 'production';
++        config(['mail.default' => 'failover', 'mail.mailers.failover' => ['transport' => 'failover', 'mailers' => ['smtp', 'log']]]);
++        $this->postJson('/api/v1/auth/otp/request', ['email' => 'prod@example.com'])->assertStatus(503);
++        Mail::assertNothingSent();
++    }
++
++    public function test_production_with_real_mailer_never_writes_the_code_to_logs(): void
++    {
++        $path = tempnam(sys_get_temp_dir(), 'otplog');
++        config([
++            'mail.default' => 'smtp', 'logging.default' => 'single',
++            'logging.channels.single.path' => $path, 'logging.channels.single.level' => 'debug',
++        ]);
++        $this->app['env'] = 'production';
++
++        $code = $this->otpCode('prodok@example.com');
++        $this->verify(['email' => 'prodok@example.com', 'code' => $code, 'name' => 'Prod'])->assertOk();
++        $this->verify(['email' => 'prodok@example.com', 'code' => '000000'])->assertStatus(422);
++
++        $this->assertStringNotContainsString($code, (string) file_get_contents($path));
++    }
++}
+diff --git a/backend/tests/Support/AuthHelpers.php b/backend/tests/Support/AuthHelpers.php
+new file mode 100644
+index 0000000..c6df9f7
+--- /dev/null
++++ b/backend/tests/Support/AuthHelpers.php
+@@ -0,0 +1,38 @@
++<?php
++
++namespace Tests\Support;
++
++use App\Mail\OtpMail;
++use Illuminate\Support\Facades\Mail;
++
++trait AuthHelpers
++{
++    protected function otpCode(string $email): string
++    {
++        $this->postJson('/api/v1/auth/otp/request', ['email' => $email])->assertStatus(202);
++        $code = null;
++        Mail::assertSent(OtpMail::class, function (OtpMail $m) use (&$code, $email) {
++            if ($m->hasTo($email)) {
++                $code = $m->code;
++            }
++
++            return true;
++        });
++
++        return $code;
++    }
++
++    /** @return array<string, string> pasangan token */
++    protected function login(string $email = 'gamer@example.com', string $name = 'Gamer'): array
++    {
++        $code = $this->otpCode($email);
++
++        return $this->postJson('/api/v1/auth/otp/verify', ['email' => $email, 'code' => $code, 'name' => $name])
++            ->assertOk()->json('tokens');
++    }
++
++    protected function freshGuards(): void
++    {
++        $this->app['auth']->forgetGuards();
++    }
++}
+-- 
+2.43.0
+

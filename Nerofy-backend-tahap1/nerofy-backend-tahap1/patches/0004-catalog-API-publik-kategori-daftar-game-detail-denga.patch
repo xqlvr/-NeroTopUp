@@ -1,0 +1,232 @@
+From 21c46c5c9455a10e3035c9c17253dc6bce253a24 Mon Sep 17 00:00:00 2001
+From: Nerofy Dev <dev@nerofy.local>
+Date: Mon, 7 Dec 2026 22:48:19 +0000
+Subject: [PATCH 4/7] catalog: API publik (kategori, daftar game, detail)
+ dengan ETag; cost/margin/supplier_sku tidak terekspos
+
+---
+ .../Controllers/Api/CatalogController.php     | 63 ++++++++++++++++++
+ backend/app/Http/Middleware/ETag.php          | 28 ++++++++
+ backend/bootstrap/app.php                     |  2 +
+ backend/routes/api.php                        |  7 ++
+ backend/tests/Feature/CatalogApiTest.php      | 65 +++++++++++++++++++
+ 5 files changed, 165 insertions(+)
+ create mode 100644 backend/app/Http/Controllers/Api/CatalogController.php
+ create mode 100644 backend/app/Http/Middleware/ETag.php
+ create mode 100644 backend/tests/Feature/CatalogApiTest.php
+
+diff --git a/backend/app/Http/Controllers/Api/CatalogController.php b/backend/app/Http/Controllers/Api/CatalogController.php
+new file mode 100644
+index 0000000..4390a02
+--- /dev/null
++++ b/backend/app/Http/Controllers/Api/CatalogController.php
+@@ -0,0 +1,63 @@
++<?php
++
++namespace App\Http\Controllers\Api;
++
++use App\Http\Controllers\Controller;
++use App\Models\Category;
++use App\Models\Game;
++use Illuminate\Http\JsonResponse;
++use Illuminate\Http\Request;
++
++class CatalogController extends Controller
++{
++    public function categories(): JsonResponse
++    {
++        $rows = Category::query()->orderBy('sort')
++            ->withCount(['games' => fn ($q) => $q->where('is_active', true)])->get()
++            ->map(fn ($c) => ['slug' => $c->slug, 'name' => $c->name, 'games_count' => $c->games_count])->values();
++
++        return response()->json(['data' => $rows]);
++    }
++
++    public function games(Request $request): JsonResponse
++    {
++        $q = Game::with('category')->where('is_active', true);
++        if ($c = $request->query('category')) {
++            $q->whereHas('category', fn ($x) => $x->where('slug', $c));
++        }
++        if ($s = trim((string) $request->query('q', ''))) {
++            $q->where('name', 'ilike', '%'.addcslashes($s, '%_\\').'%');
++        }
++        $p = $q->orderByDesc('popular')->orderBy('sort')->paginate(min(max((int) $request->query('per_page', 100), 1), 200));
++
++        return response()->json([
++            'data' => $p->getCollection()->map(fn ($g) => $this->gameArr($g))->values(),
++            'meta' => ['page' => $p->currentPage(), 'per_page' => $p->perPage(), 'total' => $p->total(), 'last_page' => $p->lastPage()],
++        ]);
++    }
++
++    public function show(string $slug): JsonResponse
++    {
++        $g = Game::with(['category', 'products' => fn ($q) => $q->where('is_active', true)->orderBy('sort')])
++            ->where('slug', $slug)->where('is_active', true)->firstOrFail();
++
++        // Sengaja TIDAK menampilkan cost_price, margin_percent, supplier_sku, import_key.
++        return response()->json(['data' => $this->gameArr($g) + [
++            'products' => $g->products->map(fn ($p) => [
++                'sku' => $p->sku, 'name' => $p->name, 'kind' => $p->kind,
++                'is_first_topup' => $p->is_first_topup, 'price' => $p->price,
++            ])->values(),
++        ]]);
++    }
++
++    private function gameArr(Game $g): array
++    {
++        return [
++            'slug' => $g->slug, 'name' => $g->name,
++            'category' => ['slug' => $g->category->slug, 'name' => $g->category->name],
++            'description' => $g->description, 'id_label' => $g->id_label, 'id_regex' => $g->id_regex,
++            'needs_server' => $g->needs_server, 'popular' => $g->popular, 'color' => $g->color,
++            'image_path' => $g->image_path, 'hero_path' => $g->hero_path,
++        ];
++    }
++}
+diff --git a/backend/app/Http/Middleware/ETag.php b/backend/app/Http/Middleware/ETag.php
+new file mode 100644
+index 0000000..9ea07be
+--- /dev/null
++++ b/backend/app/Http/Middleware/ETag.php
+@@ -0,0 +1,28 @@
++<?php
++
++namespace App\Http\Middleware;
++
++use Closure;
++use Illuminate\Http\Request;
++use Symfony\Component\HttpFoundation\Response;
++
++class ETag
++{
++    public function handle(Request $request, Closure $next): Response
++    {
++        $response = $next($request);
++        if (! $request->isMethod('GET') || $response->getStatusCode() !== 200) {
++            return $response;
++        }
++        $etag = '"'.md5((string) $response->getContent()).'"';
++        $response->headers->set('ETag', $etag);
++        $response->headers->set('Cache-Control', 'public, max-age=60');
++
++        $sent = array_map(fn ($v) => trim(str_replace('W/', '', $v)), explode(',', (string) $request->header('If-None-Match')));
++        if (in_array($etag, $sent, true)) {
++            $response->setNotModified();
++        }
++
++        return $response;
++    }
++}
+diff --git a/backend/bootstrap/app.php b/backend/bootstrap/app.php
+index 6639ff1..e55c33e 100644
+--- a/backend/bootstrap/app.php
++++ b/backend/bootstrap/app.php
+@@ -1,5 +1,6 @@
+ <?php
+ 
++use App\Http\Middleware\ETag;
+ use Illuminate\Auth\AuthenticationException;
+ use Illuminate\Foundation\Application;
+ use Illuminate\Foundation\Configuration\Exceptions;
+@@ -17,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
+         health: '/up',
+     )
+     ->withMiddleware(function (Middleware $middleware) {
++        $middleware->alias(['etag' => ETag::class]);
+         $middleware->throttleApi();
+         if ($proxies = env('TRUSTED_PROXIES')) {
+             $middleware->trustProxies(at: $proxies === '*' ? '*' : explode(',', $proxies));
+diff --git a/backend/routes/api.php b/backend/routes/api.php
+index 30f33ae..de39253 100644
+--- a/backend/routes/api.php
++++ b/backend/routes/api.php
+@@ -1,7 +1,14 @@
+ <?php
+ 
++use App\Http\Controllers\Api\CatalogController;
+ use Illuminate\Support\Facades\Route;
+ 
+ Route::prefix('v1')->group(function () {
+     Route::get('health', fn () => response()->json(['status' => 'ok', 'time' => now()->toIso8601String()]));
++
++    Route::prefix('catalog')->middleware('etag')->group(function () {
++        Route::get('categories', [CatalogController::class, 'categories']);
++        Route::get('games', [CatalogController::class, 'games']);
++        Route::get('games/{slug}', [CatalogController::class, 'show']);
++    });
+ });
+diff --git a/backend/tests/Feature/CatalogApiTest.php b/backend/tests/Feature/CatalogApiTest.php
+new file mode 100644
+index 0000000..b1ea065
+--- /dev/null
++++ b/backend/tests/Feature/CatalogApiTest.php
+@@ -0,0 +1,65 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Models\Product;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Artisan;
++use Tests\TestCase;
++
++class CatalogApiTest extends TestCase
++{
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++        Artisan::call('catalog:import', ['--file' => base_path('tests/Fixtures/catalog_small.json')]);
++    }
++
++    public function test_categories_count_only_active_games(): void
++    {
++        $d = collect($this->getJson('/api/v1/catalog/categories')->assertOk()->json('data'))->keyBy('slug');
++        $this->assertSame(1, $d['moba']['games_count']);
++        $this->assertSame(0, $d['kasual']['games_count']);
++    }
++
++    public function test_games_lists_only_active_and_filters(): void
++    {
++        $this->getJson('/api/v1/catalog/games')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'mobilelegends');
++        $this->getJson('/api/v1/catalog/games?q=mobile')->assertJsonCount(1, 'data');
++        $this->getJson('/api/v1/catalog/games?q=zzz')->assertJsonCount(0, 'data');
++        $this->getJson('/api/v1/catalog/games?category=moba')->assertJsonCount(1, 'data');
++        $this->getJson('/api/v1/catalog/games?category=kasual')->assertJsonCount(0, 'data');
++    }
++
++    public function test_show_returns_products_without_internal_fields(): void
++    {
++        $res = $this->getJson('/api/v1/catalog/games/mobilelegends')->assertOk()
++            ->assertJsonCount(4, 'data.products')
++            ->assertJsonPath('data.products.0.sku', 'mobilelegends:50-50-bonus-diamonds')
++            ->assertJsonPath('data.products.0.price', 14000)
++            ->assertJsonPath('data.products.0.is_first_topup', true);
++        foreach (['cost_price', 'margin_percent', 'supplier_sku', 'import_key'] as $k) {
++            $res->assertJsonMissingPath("data.products.0.$k");
++        }
++    }
++
++    public function test_inactive_products_are_hidden(): void
++    {
++        Product::where('sku', 'mobilelegends:86-diamonds')->update(['is_active' => false]);
++        $this->getJson('/api/v1/catalog/games/mobilelegends')->assertJsonCount(3, 'data.products');
++    }
++
++    public function test_inactive_game_returns_404(): void
++    {
++        $this->getJson('/api/v1/catalog/games/tinygame')->assertStatus(404)->assertJsonPath('error.code', 'not_found');
++    }
++
++    public function test_etag_returns_304_when_unchanged(): void
++    {
++        $etag = $this->getJson('/api/v1/catalog/games')->assertOk()->headers->get('ETag');
++        $this->assertNotNull($etag);
++        $this->getJson('/api/v1/catalog/games', ['If-None-Match' => $etag])->assertStatus(304);
++    }
++}
+-- 
+2.43.0
+

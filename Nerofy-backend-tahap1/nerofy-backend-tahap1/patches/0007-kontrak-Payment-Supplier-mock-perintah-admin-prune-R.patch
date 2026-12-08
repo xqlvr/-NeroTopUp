@@ -1,0 +1,430 @@
+From 00e1454198f2922a772df9013fabd63d0192f4b9 Mon Sep 17 00:00:00 2001
+From: Nerofy Dev <dev@nerofy.local>
+Date: Mon, 7 Dec 2026 22:48:19 +0000
+Subject: [PATCH 7/7] kontrak Payment/Supplier + mock, perintah admin/prune,
+ README dan changelog backend
+
+---
+ backend/CHANGELOG.md                          |  4 +
+ backend/README.md                             | 44 ++++++++++
+ backend/app/Console/Commands/NerofyAdmin.php  | 37 +++++++++
+ backend/app/Console/Commands/NerofyPrune.php  | 25 ++++++
+ backend/app/Contracts/PaymentGateway.php      | 15 ++++
+ backend/app/Contracts/SupplierService.php     | 20 +++++
+ backend/app/Providers/AppServiceProvider.php  | 19 +++++
+ .../app/Services/Mock/MockPaymentGateway.php  | 31 +++++++
+ .../app/Services/Mock/MockSupplierService.php | 33 ++++++++
+ backend/routes/console.php                    |  5 ++
+ .../Feature/ContractsAndCommandsTest.php      | 80 +++++++++++++++++++
+ 11 files changed, 313 insertions(+)
+ create mode 100644 backend/CHANGELOG.md
+ create mode 100644 backend/README.md
+ create mode 100644 backend/app/Console/Commands/NerofyAdmin.php
+ create mode 100644 backend/app/Console/Commands/NerofyPrune.php
+ create mode 100644 backend/app/Contracts/PaymentGateway.php
+ create mode 100644 backend/app/Contracts/SupplierService.php
+ create mode 100644 backend/app/Services/Mock/MockPaymentGateway.php
+ create mode 100644 backend/app/Services/Mock/MockSupplierService.php
+ create mode 100644 backend/routes/console.php
+ create mode 100644 backend/tests/Feature/ContractsAndCommandsTest.php
+
+diff --git a/backend/CHANGELOG.md b/backend/CHANGELOG.md
+new file mode 100644
+index 0000000..ef918b0
+--- /dev/null
++++ b/backend/CHANGELOG.md
+@@ -0,0 +1,4 @@
++# Changelog backend
++## Tahap 1
++- CI Backend (Postgres), skema DB, importer katalog idempoten, API katalog ber-ETag.
++- Auth OTP email, refresh token berputar, interface PaymentGateway/SupplierService + mock.
+diff --git a/backend/README.md b/backend/README.md
+new file mode 100644
+index 0000000..045efdd
+--- /dev/null
++++ b/backend/README.md
+@@ -0,0 +1,44 @@
++# Nerofy Backend (Tahap 1)
++
++Laravel + PostgreSQL. Hanya backend yang boleh memegang kunci payment gateway dan supplier (tahap 3 dan 4).
++
++## Menjalankan lokal
++```bash
++cd backend
++docker compose up -d                 # Postgres + Mailpit (email OTP di http://localhost:8025)
++bash setup.sh                        # skeleton Laravel (sekali), composer install, Sanctum, .env, APP_KEY
++php artisan migrate
++php artisan catalog:import           # membaca ../assets/catalog.json (idempoten)
++php artisan nerofy:admin you@mail.com --name="Nama Anda"
++php artisan serve                    # http://localhost:8000/api/v1/health
++php artisan test                     # butuh Postgres (DB_* di phpunit.xml / env)
++```
++`setup.sh` membuat skeleton Laravel hanya jika `artisan` belum ada dan TIDAK menimpa file Nerofy (bootstrap/app.php, routes, config, migrasi users, dst).
++
++## Endpoint (`/api/v1`)
++| Metode | Path | Keterangan |
++|---|---|---|
++| GET | `/health` | status |
++| POST | `/auth/otp/request` | `{email}` -> kirim kode 6 digit (202). Batas: per email dan per IP |
++| POST | `/auth/otp/verify` | `{email, code, name?}`; `name` wajib pada login pertama (422 `name_required`, kode tetap berlaku) |
++| POST | `/auth/refresh` | `{refresh_token}` -> pasangan token baru; token lama hangus (toleransi ulang 15 detik, lihat bawah) |
++| POST | `/auth/logout` | (Bearer) cabut seluruh rantai token |
++| GET/PATCH | `/me` | (Bearer) profil |
++| GET | `/catalog/categories`, `/catalog/games?category=&q=&page=`, `/catalog/games/{slug}` | publik, ETag. Hanya game/produk aktif. `cost_price`, `margin_percent`, `supplier_sku` tidak pernah dikirim |
++
++Format error: `{"error":{"code","message",...}}`. Kode penting: `validation_error`, `unauthenticated`, `rate_limited` (+`retry_after`), `otp_invalid`, `otp_expired`, `otp_locked`, `name_required`, `refresh_invalid`, `refresh_reused`, `mail_not_configured`, `mail_failed` (503).
++
++## Keputusan penting
++- **SKU stabil**: `slug-game:slug-nama` dibuat sekali. Importer mencocokkan lewat `import_key` dan TIDAK pernah menulis ulang `sku`, `supplier_sku`, harga, `cost_price`, `margin_percent`, status aktif, atau path gambar. `--update-meta` hanya memperbarui nama, deskripsi, regex ID, warna, kategori. Produk yang tidak ada lagi di `catalog.json` DINONAKTIFKAN (bukan dihapus, riwayat order tetap valid) dan tidak diaktifkan kembali otomatis bila muncul lagi; game yang hilang dari katalog juga dinonaktifkan.
++- **`cost_price` = ESTIMASI** sampai Tahap 4. Nilai awalnya hanya `harga jual / (1 + margin)` dengan margin 7% dari prototype, BUKAN harga modal sebenarnya. Jangan dipakai untuk laporan laba atau keputusan harga sebelum sinkron supplier menimpanya (ditandai juga di komentar migrasi, model Product, dan CatalogImporter).
++- **Token**: access token Sanctum berumur pendek (15 menit; tes menjaganya <= 30). Refresh token acak 64 karakter, disimpan sebagai sha256, berputar tiap dipakai. **Jendela toleransi 15 detik** (`REFRESH_GRACE_SECONDS`): memakai ulang token lama di dalam jendela mengembalikan hasil refresh yang SAMA (untuk jaringan putus/permintaan paralel; hasilnya disimpan terenkripsi beberapa detik lalu dikosongkan; tercatat `auth.refresh_replay`). Di luar jendela, itu dianggap pemakaian ulang: seluruh rantai dicabut dan dicatat `auth.refresh_reuse` di `audit_logs`. Konsekuensi: token lama yang bocor tetap bisa mendapat hasil yang sama selama 15 detik.
++- **OTP**: HMAC dengan APP_KEY, berlaku 5 menit, maksimal 5 salah, kode baru membatalkan kode lama. **Kode tidak pernah ditulis ke log**: tidak ada di subjek email; di produksi, mailer `log`/`array` (termasuk di dalam `failover`/`roundrobin`) ditolak dengan 503 `mail_not_configured` sebelum kode dibuat; kegagalan kirim hanya mencatat jenis galat, bukan pesan/transkrip SMTP.
++- **Game aktif awal**: 15 game di `config/catalog.php`; sisanya nonaktif sampai SKU supplier dipetakan.
++- Uang disimpan sebagai bilangan bulat rupiah.
++
++## Produksi
++Salin `.env.production.example`. **Konfigurasi email wajib benar** (SMTP/SES/Resend + SPF/DKIM/DMARC) karena login memakai OTP email; saat `APP_ENV=production` dengan `MAIL_MAILER=log|array`, aplikasi mencatat log CRITICAL.
++Jalankan `php artisan schedule:work` (atau cron `schedule:run`) untuk `nerofy:prune`.
++
++## Belum ada (tahap berikutnya)
++Order, pembayaran sungguhan, supplier sungguhan, panel admin web, login Google, FCM.
+diff --git a/backend/app/Console/Commands/NerofyAdmin.php b/backend/app/Console/Commands/NerofyAdmin.php
+new file mode 100644
+index 0000000..d512da9
+--- /dev/null
++++ b/backend/app/Console/Commands/NerofyAdmin.php
+@@ -0,0 +1,37 @@
++<?php
++
++namespace App\Console\Commands;
++
++use App\Models\AuditLog;
++use App\Models\User;
++use Illuminate\Console\Command;
++
++class NerofyAdmin extends Command
++{
++    protected $signature = 'nerofy:admin {email} {--name= : Nama (wajib untuk akun baru)} {--role=admin : admin|finance}';
++    protected $description = 'Membuat atau menaikkan akun staf (login tetap lewat OTP email)';
++
++    public function handle(): int
++    {
++        $email = strtolower(trim($this->argument('email')));
++        $role = $this->option('role');
++        if (! filter_var($email, FILTER_VALIDATE_EMAIL) || ! in_array($role, ['admin', 'finance'], true)) {
++            $this->error('Email tidak valid atau role bukan admin/finance.');
++
++            return self::FAILURE;
++        }
++        $user = User::where('email', $email)->first();
++        if (! $user && blank($this->option('name'))) {
++            $this->error('Akun baru: sertakan --name="Nama".');
++
++            return self::FAILURE;
++        }
++        $user = $user ?: new User(['email' => $email, 'name' => trim($this->option('name'))]);
++        $user->role = $role;
++        $user->save();
++        AuditLog::record('admin.grant_role', $user->id, ['role' => $role], '127.0.0.1');
++        $this->info("Akun $email sekarang berperan $role.");
++
++        return self::SUCCESS;
++    }
++}
+diff --git a/backend/app/Console/Commands/NerofyPrune.php b/backend/app/Console/Commands/NerofyPrune.php
+new file mode 100644
+index 0000000..070ffe2
+--- /dev/null
++++ b/backend/app/Console/Commands/NerofyPrune.php
+@@ -0,0 +1,25 @@
++<?php
++
++namespace App\Console\Commands;
++
++use App\Models\OtpCode;
++use App\Models\RefreshToken;
++use Illuminate\Console\Command;
++
++class NerofyPrune extends Command
++{
++    protected $signature = 'nerofy:prune';
++    protected $description = 'Hapus OTP dan refresh token yang sudah lama kedaluwarsa';
++
++    public function handle(): int
++    {
++        $cut = now()->subDay();
++        $a = OtpCode::where('expires_at', '<', $cut)->delete();
++        $b = RefreshToken::where('expires_at', '<', $cut)->delete();
++        // Payload jendela toleransi tidak perlu hidup lebih dari beberapa detik.
++        RefreshToken::whereNotNull('rotated_payload')->where('used_at', '<', now()->subMinute())->update(['rotated_payload' => null]);
++        $this->info("Dihapus: $a OTP, $b refresh token.");
++
++        return self::SUCCESS;
++    }
++}
+diff --git a/backend/app/Contracts/PaymentGateway.php b/backend/app/Contracts/PaymentGateway.php
+new file mode 100644
+index 0000000..6cf30f5
+--- /dev/null
++++ b/backend/app/Contracts/PaymentGateway.php
+@@ -0,0 +1,15 @@
++<?php
++
++namespace App\Contracts;
++
++interface PaymentGateway
++{
++    /** @return array{ref: string, status: string, amount: int, method: string, qr_string: ?string, pay_url: ?string, expires_at: string} */
++    public function createCharge(string $orderRef, int $amount, string $method, array $customer = []): array;
++
++    /** @return array{ref: string, status: string} status: pending|paid|failed|expired */
++    public function getStatus(string $ref): array;
++
++    /** Verifikasi signature webhook dari gateway terhadap body mentah. */
++    public function verifyWebhook(string $rawBody, array $headers): bool;
++}
+diff --git a/backend/app/Contracts/SupplierService.php b/backend/app/Contracts/SupplierService.php
+new file mode 100644
+index 0000000..a00f210
+--- /dev/null
++++ b/backend/app/Contracts/SupplierService.php
+@@ -0,0 +1,20 @@
++<?php
++
++namespace App\Contracts;
++
++interface SupplierService
++{
++    /** @return list<array{supplier_sku: string, name: string, cost_price: int, active: bool}> */
++    public function syncProducts(): array;
++
++    /** Nama pemain bila supplier mendukung; null bila tidak didukung/tidak ditemukan. */
++    public function checkNickname(string $gameSlug, string $userId, ?string $serverId): ?string;
++
++    /** @return array{ref: string, status: string, supplier_ref: ?string} status: processing|success|failed */
++    public function purchase(string $refId, string $supplierSku, string $target): array;
++
++    /** @return array{ref: string, status: string, supplier_ref: ?string} */
++    public function status(string $refId): array;
++
++    public function balance(): int;
++}
+diff --git a/backend/app/Providers/AppServiceProvider.php b/backend/app/Providers/AppServiceProvider.php
+index 03cc818..5e8b6a3 100644
+--- a/backend/app/Providers/AppServiceProvider.php
++++ b/backend/app/Providers/AppServiceProvider.php
+@@ -2,19 +2,38 @@
+ 
+ namespace App\Providers;
+ 
++use App\Contracts\PaymentGateway;
++use App\Contracts\SupplierService;
++use App\Services\Mock\MockPaymentGateway;
++use App\Services\Mock\MockSupplierService;
+ use Illuminate\Cache\RateLimiting\Limit;
+ use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Log;
+ use Illuminate\Support\Facades\RateLimiter;
+ use Illuminate\Support\ServiceProvider;
++use RuntimeException;
+ 
+ class AppServiceProvider extends ServiceProvider
+ {
+     public function register(): void
+     {
++        // Tahap 3 dan 4 cukup menambah driver baru di sini + env, tanpa mengubah pemanggil.
++        $this->app->bind(PaymentGateway::class, fn () => match (config('nerofy.payment_driver')) {
++            'mock' => new MockPaymentGateway(),
++            default => throw new RuntimeException('PAYMENT_DRIVER tidak dikenal: '.config('nerofy.payment_driver')),
++        });
++        $this->app->bind(SupplierService::class, fn () => match (config('nerofy.supplier_driver')) {
++            'mock' => new MockSupplierService(),
++            default => throw new RuntimeException('SUPPLIER_DRIVER tidak dikenal: '.config('nerofy.supplier_driver')),
++        });
+     }
+ 
+     public function boot(): void
+     {
+         RateLimiter::for('api', fn (Request $r) => Limit::perMinute(120)->by($r->user()?->id ?: $r->ip()));
++
++        if ($this->app->isProduction() && in_array(config('mail.default'), ['log', 'array'], true)) {
++            Log::critical('MAIL_MAILER belum dikonfigurasi untuk produksi: kode OTP tidak akan sampai ke pengguna.');
++        }
+     }
+ }
+diff --git a/backend/app/Services/Mock/MockPaymentGateway.php b/backend/app/Services/Mock/MockPaymentGateway.php
+new file mode 100644
+index 0000000..3db8a32
+--- /dev/null
++++ b/backend/app/Services/Mock/MockPaymentGateway.php
+@@ -0,0 +1,31 @@
++<?php
++
++namespace App\Services\Mock;
++
++use App\Contracts\PaymentGateway;
++
++/** Mock deterministik untuk dev/tes. Tidak ada transaksi nyata. */
++class MockPaymentGateway implements PaymentGateway
++{
++    public function createCharge(string $orderRef, int $amount, string $method, array $customer = []): array
++    {
++        return [
++            'ref' => 'MOCK-'.$orderRef, 'status' => 'pending', 'amount' => $amount, 'method' => $method,
++            'qr_string' => $method === 'qris' ? 'MOCK-QR-'.$orderRef : null, 'pay_url' => null,
++            'expires_at' => now()->addMinutes(30)->toIso8601String(),
++        ];
++    }
++
++    public function getStatus(string $ref): array
++    {
++        return ['ref' => $ref, 'status' => 'pending'];
++    }
++
++    public function verifyWebhook(string $rawBody, array $headers): bool
++    {
++        $sig = $headers['x-mock-signature'][0] ?? $headers['X-Mock-Signature'] ?? '';
++        $sig = is_array($sig) ? ($sig[0] ?? '') : $sig;
++
++        return hash_equals(hash_hmac('sha256', $rawBody, (string) config('app.key')), (string) $sig);
++    }
++}
+diff --git a/backend/app/Services/Mock/MockSupplierService.php b/backend/app/Services/Mock/MockSupplierService.php
+new file mode 100644
+index 0000000..f0761c6
+--- /dev/null
++++ b/backend/app/Services/Mock/MockSupplierService.php
+@@ -0,0 +1,33 @@
++<?php
++
++namespace App\Services\Mock;
++
++use App\Contracts\SupplierService;
++
++class MockSupplierService implements SupplierService
++{
++    public function syncProducts(): array
++    {
++        return [];
++    }
++
++    public function checkNickname(string $gameSlug, string $userId, ?string $serverId): ?string
++    {
++        return 'MockPlayer-'.substr($userId, -4);
++    }
++
++    public function purchase(string $refId, string $supplierSku, string $target): array
++    {
++        return ['ref' => $refId, 'status' => 'processing', 'supplier_ref' => 'MOCK-SUP-'.substr(md5($refId), 0, 8)];
++    }
++
++    public function status(string $refId): array
++    {
++        return ['ref' => $refId, 'status' => 'success', 'supplier_ref' => 'MOCK-SUP-'.substr(md5($refId), 0, 8)];
++    }
++
++    public function balance(): int
++    {
++        return 25_000_000;
++    }
++}
+diff --git a/backend/routes/console.php b/backend/routes/console.php
+new file mode 100644
+index 0000000..95d3266
+--- /dev/null
++++ b/backend/routes/console.php
+@@ -0,0 +1,5 @@
++<?php
++
++use Illuminate\Support\Facades\Schedule;
++
++Schedule::command('nerofy:prune')->daily();
+diff --git a/backend/tests/Feature/ContractsAndCommandsTest.php b/backend/tests/Feature/ContractsAndCommandsTest.php
+new file mode 100644
+index 0000000..3102429
+--- /dev/null
++++ b/backend/tests/Feature/ContractsAndCommandsTest.php
+@@ -0,0 +1,80 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Contracts\PaymentGateway;
++use App\Contracts\SupplierService;
++use App\Models\OtpCode;
++use App\Models\RefreshToken;
++use App\Models\User;
++use App\Services\Mock\MockPaymentGateway;
++use App\Services\Mock\MockSupplierService;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use RuntimeException;
++use Tests\TestCase;
++
++class ContractsAndCommandsTest extends TestCase
++{
++    use RefreshDatabase;
++
++    public function test_container_resolves_mock_drivers(): void
++    {
++        $this->assertInstanceOf(MockPaymentGateway::class, app(PaymentGateway::class));
++        $this->assertInstanceOf(MockSupplierService::class, app(SupplierService::class));
++    }
++
++    public function test_unknown_driver_fails_loudly(): void
++    {
++        config(['nerofy.payment_driver' => 'tidak-ada']);
++        $this->expectException(RuntimeException::class);
++        app(PaymentGateway::class);
++    }
++
++    public function test_mock_webhook_signature_is_verified(): void
++    {
++        $g = new MockPaymentGateway();
++        $body = '{"ref":"X"}';
++        $sig = hash_hmac('sha256', $body, config('app.key'));
++        $this->assertTrue($g->verifyWebhook($body, ['x-mock-signature' => [$sig]]));
++        $this->assertFalse($g->verifyWebhook($body, ['x-mock-signature' => ['salah']]));
++        $this->assertFalse($g->verifyWebhook($body, []));
++    }
++
++    public function test_mock_supplier_contract(): void
++    {
++        $s = new MockSupplierService();
++        $this->assertSame(25_000_000, $s->balance());
++        $this->assertSame('MockPlayer-6789', $s->checkNickname('mobilelegends', '12345 6789', '1'));
++        $this->assertSame('processing', $s->purchase('R1', 'SKU', '123')['status']);
++    }
++
++    public function test_admin_command_creates_staff_and_validates(): void
++    {
++        $this->artisan('nerofy:admin', ['email' => 'Boss@Example.com', '--name' => 'Boss'])->assertSuccessful();
++        $this->assertDatabaseHas('users', ['email' => 'boss@example.com', 'role' => 'admin']);
++        $this->assertDatabaseHas('audit_logs', ['action' => 'admin.grant_role']);
++        $this->artisan('nerofy:admin', ['email' => 'baru@example.com'])->assertFailed();
++        $this->artisan('nerofy:admin', ['email' => 'boss@example.com', '--role' => 'root'])->assertFailed();
++        $this->assertSame('admin', User::where('email', 'boss@example.com')->value('role'));
++    }
++
++    public function test_prune_removes_only_old_records(): void
++    {
++        OtpCode::create(['email' => 'a@b.c', 'code_hash' => str_repeat('a', 64), 'expires_at' => now()->subDays(3)]);
++        OtpCode::create(['email' => 'd@e.f', 'code_hash' => str_repeat('b', 64), 'expires_at' => now()->addMinutes(3)]);
++        $this->artisan('nerofy:prune')->assertSuccessful();
++        $this->assertSame(1, OtpCode::count());
++        $this->assertSame(0, RefreshToken::count());
++    }
++
++    public function test_prune_clears_stale_grace_payloads(): void
++    {
++        $u = User::create(['email' => 'p@example.com', 'name' => 'P']);
++        RefreshToken::create([
++            'user_id' => $u->id, 'family_id' => (string) \Illuminate\Support\Str::uuid(), 'token_hash' => str_repeat('c', 64),
++            'used_at' => now()->subMinutes(5), 'rotated_payload' => 'x', 'expires_at' => now()->addDay(),
++        ]);
++        $this->artisan('nerofy:prune')->assertSuccessful();
++        $this->assertNull(RefreshToken::first()->rotated_payload);
++    }
++}
+-- 
+2.43.0
+

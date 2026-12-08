@@ -1,0 +1,503 @@
+From 50b7c55e35973e21054adeb9f1318ea78b5e5d87 Mon Sep 17 00:00:00 2001
+From: Nerofy Dev <dev@nerofy.local>
+Date: Mon, 7 Dec 2026 22:46:15 +0000
+Subject: [PATCH 2/7] db: migrasi (users, otp, refresh token, audit, katalog,
+ banner, promo) dan model
+
+---
+ backend/app/Models/AuditLog.php               | 23 +++++
+ backend/app/Models/Banner.php                 | 11 +++
+ backend/app/Models/Category.php               | 16 ++++
+ backend/app/Models/Game.php                   | 23 +++++
+ backend/app/Models/OtpCode.php                | 11 +++
+ backend/app/Models/Product.php                | 25 +++++
+ backend/app/Models/Promo.php                  | 11 +++
+ backend/app/Models/RefreshToken.php           | 18 ++++
+ backend/app/Models/User.php                   | 24 +++++
+ .../0001_01_01_000000_create_users_table.php  | 26 ++++++
+ .../2026_12_08_000010_create_auth_tables.php  | 56 +++++++++++
+ ...026_12_08_000020_create_catalog_tables.php | 93 +++++++++++++++++++
+ backend/tests/Feature/SchemaTest.php          | 50 ++++++++++
+ 13 files changed, 387 insertions(+)
+ create mode 100644 backend/app/Models/AuditLog.php
+ create mode 100644 backend/app/Models/Banner.php
+ create mode 100644 backend/app/Models/Category.php
+ create mode 100644 backend/app/Models/Game.php
+ create mode 100644 backend/app/Models/OtpCode.php
+ create mode 100644 backend/app/Models/Product.php
+ create mode 100644 backend/app/Models/Promo.php
+ create mode 100644 backend/app/Models/RefreshToken.php
+ create mode 100644 backend/app/Models/User.php
+ create mode 100644 backend/database/migrations/0001_01_01_000000_create_users_table.php
+ create mode 100644 backend/database/migrations/2026_12_08_000010_create_auth_tables.php
+ create mode 100644 backend/database/migrations/2026_12_08_000020_create_catalog_tables.php
+ create mode 100644 backend/tests/Feature/SchemaTest.php
+
+diff --git a/backend/app/Models/AuditLog.php b/backend/app/Models/AuditLog.php
+new file mode 100644
+index 0000000..b9d1bf9
+--- /dev/null
++++ b/backend/app/Models/AuditLog.php
+@@ -0,0 +1,23 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class AuditLog extends Model
++{
++    public $timestamps = false;
++    protected $guarded = [];
++    protected $casts = ['meta' => 'array', 'created_at' => 'datetime'];
++
++    public static function record(string $action, ?int $userId = null, array $meta = [], ?string $ip = null): void
++    {
++        static::create([
++            'action' => $action,
++            'user_id' => $userId,
++            'meta' => $meta ?: null,
++            'ip' => $ip ?? request()->ip(),
++            'created_at' => now(),
++        ]);
++    }
++}
+diff --git a/backend/app/Models/Banner.php b/backend/app/Models/Banner.php
+new file mode 100644
+index 0000000..940d624
+--- /dev/null
++++ b/backend/app/Models/Banner.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class Banner extends Model
++{
++    protected $guarded = [];
++    protected $casts = ['is_active' => 'boolean', 'starts_at' => 'datetime', 'ends_at' => 'datetime'];
++}
+diff --git a/backend/app/Models/Category.php b/backend/app/Models/Category.php
+new file mode 100644
+index 0000000..7228a16
+--- /dev/null
++++ b/backend/app/Models/Category.php
+@@ -0,0 +1,16 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\HasMany;
++
++class Category extends Model
++{
++    protected $guarded = [];
++
++    public function games(): HasMany
++    {
++        return $this->hasMany(Game::class);
++    }
++}
+diff --git a/backend/app/Models/Game.php b/backend/app/Models/Game.php
+new file mode 100644
+index 0000000..cf4d740
+--- /dev/null
++++ b/backend/app/Models/Game.php
+@@ -0,0 +1,23 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++use Illuminate\Database\Eloquent\Relations\HasMany;
++
++class Game extends Model
++{
++    protected $guarded = [];
++    protected $casts = ['needs_server' => 'boolean', 'popular' => 'boolean', 'is_active' => 'boolean'];
++
++    public function category(): BelongsTo
++    {
++        return $this->belongsTo(Category::class);
++    }
++
++    public function products(): HasMany
++    {
++        return $this->hasMany(Product::class);
++    }
++}
+diff --git a/backend/app/Models/OtpCode.php b/backend/app/Models/OtpCode.php
+new file mode 100644
+index 0000000..bac62c8
+--- /dev/null
++++ b/backend/app/Models/OtpCode.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class OtpCode extends Model
++{
++    protected $guarded = [];
++    protected $casts = ['expires_at' => 'datetime', 'consumed_at' => 'datetime'];
++}
+diff --git a/backend/app/Models/Product.php b/backend/app/Models/Product.php
+new file mode 100644
+index 0000000..431276c
+--- /dev/null
++++ b/backend/app/Models/Product.php
+@@ -0,0 +1,25 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++/**
++ * cost_price = ESTIMASI (lihat CatalogImporter) sampai sinkron supplier di Tahap 4.
++ */
++class Product extends Model
++{
++    public const KINDS = ['first_topup', 'pass', 'regular'];
++
++    protected $guarded = [];
++    protected $casts = [
++        'is_first_topup' => 'boolean', 'is_active' => 'boolean',
++        'price' => 'integer', 'cost_price' => 'integer', 'margin_percent' => 'decimal:2',
++    ];
++
++    public function game(): BelongsTo
++    {
++        return $this->belongsTo(Game::class);
++    }
++}
+diff --git a/backend/app/Models/Promo.php b/backend/app/Models/Promo.php
+new file mode 100644
+index 0000000..4eddf27
+--- /dev/null
++++ b/backend/app/Models/Promo.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class Promo extends Model
++{
++    protected $guarded = [];
++    protected $casts = ['is_active' => 'boolean', 'starts_at' => 'datetime', 'ends_at' => 'datetime'];
++}
+diff --git a/backend/app/Models/RefreshToken.php b/backend/app/Models/RefreshToken.php
+new file mode 100644
+index 0000000..fb2c359
+--- /dev/null
++++ b/backend/app/Models/RefreshToken.php
+@@ -0,0 +1,18 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class RefreshToken extends Model
++{
++    protected $guarded = [];
++    protected $hidden = ['token_hash', 'rotated_payload'];
++    protected $casts = ['used_at' => 'datetime', 'revoked_at' => 'datetime', 'expires_at' => 'datetime'];
++
++    public function user(): BelongsTo
++    {
++        return $this->belongsTo(User::class);
++    }
++}
+diff --git a/backend/app/Models/User.php b/backend/app/Models/User.php
+new file mode 100644
+index 0000000..652d7a7
+--- /dev/null
++++ b/backend/app/Models/User.php
+@@ -0,0 +1,24 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Auth\Authenticatable;
++use Illuminate\Contracts\Auth\Authenticatable as AuthenticatableContract;
++use Illuminate\Database\Eloquent\Model;
++use Laravel\Sanctum\HasApiTokens;
++
++class User extends Model implements AuthenticatableContract
++{
++    use Authenticatable, HasApiTokens;
++
++    public const ROLES = ['customer', 'admin', 'finance'];
++
++    protected $fillable = ['name', 'email', 'role'];
++
++    protected $casts = ['email_verified_at' => 'datetime', 'last_login_at' => 'datetime'];
++
++    public function isStaff(): bool
++    {
++        return in_array($this->role, ['admin', 'finance'], true);
++    }
++}
+diff --git a/backend/database/migrations/0001_01_01_000000_create_users_table.php b/backend/database/migrations/0001_01_01_000000_create_users_table.php
+new file mode 100644
+index 0000000..594eb89
+--- /dev/null
++++ b/backend/database/migrations/0001_01_01_000000_create_users_table.php
+@@ -0,0 +1,26 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++// Menggantikan migrasi users bawaan skeleton (tanpa kata sandi: login memakai OTP).
++return new class extends Migration {
++    public function up(): void
++    {
++        Schema::create('users', function (Blueprint $t) {
++            $t->id();
++            $t->string('name', 80)->nullable();
++            $t->string('email', 190)->unique();
++            $t->string('role', 20)->default('customer')->index(); // customer | admin | finance
++            $t->timestamp('email_verified_at')->nullable();
++            $t->timestamp('last_login_at')->nullable();
++            $t->timestamps();
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('users');
++    }
++};
+diff --git a/backend/database/migrations/2026_12_08_000010_create_auth_tables.php b/backend/database/migrations/2026_12_08_000010_create_auth_tables.php
+new file mode 100644
+index 0000000..593c19a
+--- /dev/null
++++ b/backend/database/migrations/2026_12_08_000010_create_auth_tables.php
+@@ -0,0 +1,56 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration {
++    public function up(): void
++    {
++        Schema::create('otp_codes', function (Blueprint $t) {
++            $t->id();
++            $t->string('email', 190)->index();
++            $t->char('code_hash', 64);
++            $t->unsignedSmallInteger('attempts')->default(0);
++            $t->timestamp('expires_at');
++            $t->timestamp('consumed_at')->nullable();
++            $t->string('ip', 45)->nullable();
++            $t->timestamps();
++        });
++
++        Schema::create('refresh_tokens', function (Blueprint $t) {
++            $t->id();
++            $t->foreignId('user_id')->constrained()->cascadeOnDelete();
++            $t->uuid('family_id')->index();
++            $t->unsignedBigInteger('parent_id')->nullable();
++            $t->char('token_hash', 64)->unique();
++            $t->unsignedBigInteger('access_token_id')->nullable()->index();
++            $t->timestamp('used_at')->nullable();
++            $t->timestamp('revoked_at')->nullable();
++            // Terenkripsi. Hanya untuk jendela toleransi refresh (beberapa detik); dikosongkan setelahnya / saat rantai dicabut.
++            $t->text('rotated_payload')->nullable();
++            $t->timestamp('expires_at');
++            $t->string('ip', 45)->nullable();
++            $t->string('user_agent', 250)->nullable();
++            $t->timestamps();
++        });
++
++        Schema::create('audit_logs', function (Blueprint $t) {
++            $t->id();
++            $t->unsignedBigInteger('user_id')->nullable()->index();
++            $t->string('action', 60)->index();
++            $t->string('subject_type', 60)->nullable();
++            $t->unsignedBigInteger('subject_id')->nullable();
++            $t->string('ip', 45)->nullable();
++            $t->json('meta')->nullable();
++            $t->timestamp('created_at')->useCurrent();
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('audit_logs');
++        Schema::dropIfExists('refresh_tokens');
++        Schema::dropIfExists('otp_codes');
++    }
++};
+diff --git a/backend/database/migrations/2026_12_08_000020_create_catalog_tables.php b/backend/database/migrations/2026_12_08_000020_create_catalog_tables.php
+new file mode 100644
+index 0000000..7a98cb8
+--- /dev/null
++++ b/backend/database/migrations/2026_12_08_000020_create_catalog_tables.php
+@@ -0,0 +1,93 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration {
++    public function up(): void
++    {
++        Schema::create('categories', function (Blueprint $t) {
++            $t->id();
++            $t->string('slug', 80)->unique();
++            $t->string('name', 80);
++            $t->unsignedSmallInteger('sort')->default(0);
++            $t->timestamps();
++        });
++
++        Schema::create('games', function (Blueprint $t) {
++            $t->id();
++            $t->foreignId('category_id')->constrained();
++            $t->string('slug', 80)->unique();
++            $t->string('name', 120);
++            $t->text('description')->nullable();
++            $t->string('id_label', 60)->default('User ID');
++            $t->string('id_regex', 200)->default('^.+$');
++            $t->boolean('needs_server')->default(false);
++            $t->boolean('popular')->default(false);
++            $t->boolean('is_active')->default(false);
++            $t->char('color', 7)->nullable();
++            $t->string('image_path')->nullable();
++            $t->string('hero_path')->nullable();
++            $t->integer('sort')->default(0);
++            $t->timestamps();
++            $t->index(['is_active', 'sort']);
++        });
++
++        Schema::create('products', function (Blueprint $t) {
++            $t->id();
++            $t->foreignId('game_id')->constrained()->cascadeOnDelete();
++            $t->string('sku', 160)->unique();               // stabil, tidak pernah ditulis ulang importer
++            $t->string('supplier_sku', 120)->nullable()->unique();
++            $t->string('import_key', 300)->unique();        // game|kind|label: kunci pencocokan importer
++            $t->string('legacy_id', 100)->nullable();       // id lama prototype (<game>-<index>)
++            $t->string('name', 160);
++            $t->string('kind', 20);                         // first_topup | pass | regular
++            $t->boolean('is_first_topup')->default(false);
++            $t->unsignedBigInteger('price');                // harga jual (rupiah)
++            // ESTIMASI sampai Tahap 4 (sinkron supplier): nilai awal dari importer = harga jual / (1 + margin).
++            // BUKAN harga modal sebenarnya; jangan dipakai untuk laporan laba.
++            $t->unsignedBigInteger('cost_price')->default(0);
++            $t->decimal('margin_percent', 6, 2)->default(0);
++            $t->boolean('is_active')->default(true);
++            $t->integer('sort')->default(0);
++            $t->timestamps();
++            $t->index(['game_id', 'is_active', 'sort']);
++        });
++
++        Schema::create('banners', function (Blueprint $t) {
++            $t->id();
++            $t->string('title', 120);
++            $t->string('image_path')->nullable();
++            $t->string('link')->nullable();
++            $t->integer('sort')->default(0);
++            $t->boolean('is_active')->default(true);
++            $t->timestamp('starts_at')->nullable();
++            $t->timestamp('ends_at')->nullable();
++            $t->timestamps();
++        });
++
++        Schema::create('promos', function (Blueprint $t) {
++            $t->id();
++            $t->string('code', 40)->unique();
++            $t->string('title', 120);
++            $t->string('discount_type', 10)->default('percent'); // percent | fixed
++            $t->unsignedInteger('discount_value');
++            $t->unsignedInteger('max_discount')->nullable();
++            $t->unsignedInteger('min_purchase')->default(0);
++            $t->unsignedInteger('usage_limit')->nullable();
++            $t->unsignedInteger('used_count')->default(0);
++            $t->boolean('is_active')->default(true);
++            $t->timestamp('starts_at')->nullable();
++            $t->timestamp('ends_at')->nullable();
++            $t->timestamps();
++        });
++    }
++
++    public function down(): void
++    {
++        foreach (['promos', 'banners', 'products', 'games', 'categories'] as $t) {
++            Schema::dropIfExists($t);
++        }
++    }
++};
+diff --git a/backend/tests/Feature/SchemaTest.php b/backend/tests/Feature/SchemaTest.php
+new file mode 100644
+index 0000000..66bfa95
+--- /dev/null
++++ b/backend/tests/Feature/SchemaTest.php
+@@ -0,0 +1,50 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Models\Category;
++use App\Models\Game;
++use App\Models\Product;
++use Illuminate\Database\QueryException;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Schema;
++use Tests\TestCase;
++
++class SchemaTest extends TestCase
++{
++    use RefreshDatabase;
++
++    public function test_expected_tables_and_columns_exist(): void
++    {
++        foreach (['users', 'otp_codes', 'refresh_tokens', 'audit_logs', 'personal_access_tokens', 'categories', 'games', 'products', 'banners', 'promos'] as $t) {
++            $this->assertTrue(Schema::hasTable($t), "tabel $t");
++        }
++        $this->assertTrue(Schema::hasColumns('products', ['sku', 'supplier_sku', 'cost_price', 'margin_percent', 'import_key', 'price']));
++        $this->assertTrue(Schema::hasColumns('games', ['image_path', 'hero_path', 'is_active']));
++    }
++
++    private function product(string $sku, ?string $supplier): Product
++    {
++        $cat = Category::firstOrCreate(['slug' => 'x'], ['name' => 'X']);
++        $game = Game::firstOrCreate(['slug' => 'g'], ['name' => 'G', 'category_id' => $cat->id]);
++
++        return Product::create(['game_id' => $game->id, 'sku' => $sku, 'supplier_sku' => $supplier,
++            'import_key' => 'k-'.$sku, 'name' => $sku, 'kind' => 'regular', 'price' => 1000]);
++    }
++
++    public function test_supplier_sku_is_nullable_but_unique_when_set(): void
++    {
++        $this->product('g:a', null);
++        $this->product('g:b', null);
++        $this->product('g:c', 'SUP-1');
++        $this->expectException(QueryException::class);
++        $this->product('g:d', 'SUP-1');
++    }
++
++    public function test_sku_is_unique(): void
++    {
++        $this->product('g:a', null);
++        $this->expectException(QueryException::class);
++        $this->product('g:a', null);
++    }
++}
+-- 
+2.43.0
+
