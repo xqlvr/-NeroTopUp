@@ -24,4 +24,5 @@ flutter:
   uses-material-design: true
   assets:
     - assets/catalog.json
+    - assets/active_games.txt
     - assets/games/

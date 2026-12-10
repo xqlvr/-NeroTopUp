@@ -16,6 +16,18 @@ class Product {
   final bool first;
   int price;
   Product(this.id, this.label, this.price, {this.group = 'Nominal Reguler', this.first = false});
+
+  /// Produk dari API backend: id = SKU stabil.
+  factory Product.fromApi(Map<String, dynamic> j) {
+    const groups = {'first_topup': 'Bonus Top Up Pertama (2x)', 'pass': 'Pass & Membership', 'regular': 'Nominal Reguler'};
+    return Product(
+      j['sku'] as String,
+      j['name'] as String,
+      (j['price'] as num).toInt(),
+      group: groups[j['kind']] ?? 'Nominal Reguler',
+      first: j['is_first_topup'] == true,
+    );
+  }
 }
 
 class Game {
@@ -25,7 +37,8 @@ class Game {
   final Color color;
   final bool needsServer, popular;
   bool active;
-  final List<Product> products;
+  List<Product> products;
+  bool productsLoaded;
   Game({
     required this.id,
     required this.name,
@@ -40,6 +53,7 @@ class Game {
     this.needsServer = false,
     this.popular = false,
     this.active = true,
+    this.productsLoaded = false,
   });
 
   factory Game.fromJson(Map<String, dynamic> j) {
@@ -56,7 +70,28 @@ class Game {
       id: id, name: j['name'] as String, category: cat, desc: j['d'] as String,
       idLabel: j['idl'] as String, idRegex: RegExp(j['idr'] as String),
       icon: _catIcons[cat] ?? Icons.sports_esports_outlined, color: Color(j['c'] as int),
-      needsServer: j['srv'] == 1, popular: j['pop'] == 1, image: 'assets/games/$id.png', products: pr,
+      needsServer: j['srv'] == 1, popular: j['pop'] == 1, image: 'assets/games/$id.png', products: pr, productsLoaded: true,
+    );
+  }
+
+  /// Game dari API backend (daftar game tidak menyertakan produk; dimuat per game).
+  factory Game.fromApi(Map<String, dynamic> j) {
+    final slug = j['slug'] as String;
+    final cat = (j['category'] as Map<String, dynamic>)['name'] as String;
+    final rgb = int.tryParse(((j['color'] ?? '') as String).replaceAll('#', ''), radix: 16);
+    return Game(
+      id: slug,
+      name: j['name'] as String,
+      category: cat,
+      desc: (j['description'] ?? '') as String,
+      idLabel: (j['id_label'] ?? 'User ID') as String,
+      idRegex: RegExp((j['id_regex'] ?? '^.+\$') as String),
+      icon: _catIcons[cat] ?? Icons.sports_esports_outlined,
+      color: rgb == null ? const Color(0xFF4778E8) : Color(0xFF000000 | rgb),
+      needsServer: j['needs_server'] == true,
+      popular: j['popular'] == true,
+      image: (j['image_path'] ?? 'assets/games/$slug.png') as String,
+      products: <Product>[],
     );
   }
 }
