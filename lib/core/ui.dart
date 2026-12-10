@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:nerofy/core/config.dart';
 import 'package:nerofy/domain/models.dart';
 
 const kBg = Color(0xFFFFFFFF), kBg2 = Color(0xFFF5F6F8), kText = Color(0xFF17191F);
@@ -136,7 +137,9 @@ class DemoBanner extends StatelessWidget {
   final String text;
   const DemoBanner({super.key, this.text = 'DEMO: semua pembayaran & top up hanya simulasi. Tidak ada uang atau item game nyata.'});
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => !AppConfig.fromEnvironment().demo
+      ? const SizedBox.shrink()
+      : Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: kAccent.withOpacity(.08), borderRadius: BorderRadius.circular(14)),
         child: Row(children: [

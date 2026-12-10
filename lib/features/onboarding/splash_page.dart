@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nerofy/core/ui.dart';
-import 'package:nerofy/demo/demo_state.dart';
+import 'package:nerofy/state/providers.dart';
 
 class SplashPage extends ConsumerStatefulWidget {
   const SplashPage({super.key});
@@ -14,11 +14,15 @@ class _SplashState extends ConsumerState<SplashPage> {
   @override
   void initState() {
     super.initState();
-    Future.delayed(const Duration(milliseconds: 1600), () {
-      if (!mounted) return;
-      final a = ref.read(appProvider);
-      context.go(!a.onboarded ? '/onboarding' : (!a.loggedIn ? '/login' : '/home'));
-    });
+    _boot();
+  }
+
+  Future<void> _boot() async {
+    final session = ref.read(sessionProvider);
+    final catalog = ref.read(catalogProvider);
+    await Future.wait<void>([session.restore(), catalog.load(), Future<void>.delayed(const Duration(milliseconds: 1200))]);
+    if (!mounted) return;
+    context.go(!session.onboarded ? '/onboarding' : (!session.signedIn ? '/login' : '/home'));
   }
 
   @override

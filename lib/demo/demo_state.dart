@@ -1,58 +1,72 @@
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nerofy/core/format.dart';
-import 'package:nerofy/data/catalog_fallback.dart';
 import 'package:nerofy/demo/mock_supplier.dart';
 import 'package:nerofy/domain/models.dart';
+import 'package:nerofy/state/catalog.dart';
+import 'package:nerofy/state/session.dart';
 
-late SharedPreferences prefs;
-
+/// Status mode DEMO (order, pembayaran, notifikasi, admin lokal, semuanya SIMULASI di perangkat)
+/// plus fasad tipis ke sesi dan katalog supaya layar lama tetap sederhana.
 class AppCtl extends ChangeNotifier {
-  List<Game> games = seedGames();
-  List<Order> orders = [];
-  Map<String, int> priceOv = {};
-  List<String> notifs = [];
-  bool onboarded = false, loggedIn = false, isAdmin = false, notifOn = true;
-  String name = '', email = '', busyId = '';
+  AppCtl({required this.prefs, required this.session, required this.catalog}) {
+    notifOn = prefs.getBool('notifOn') ?? true;
+    notifs = prefs.getStringList('notifs') ?? [];
+    orders = (jsonDecode(prefs.getString('orders') ?? '[]') as List).map((e) => Order.fromJson(e as Map<String, dynamic>)).toList();
+    priceOv = (jsonDecode(prefs.getString('prices') ?? '{}') as Map<String, dynamic>).map((k, v) => MapEntry(k, v as int));
+    inactive = prefs.getStringList('inactive') ?? [];
+    catalog.onLoaded = _applyOverrides;
+    session.addListener(notifyListeners);
+    catalog.addListener(notifyListeners);
+  }
+
+  final SharedPreferences prefs;
+  final SessionController session;
+  final CatalogController catalog;
   final supplier = MockSupplierService();
 
-  AppCtl() {
-    onboarded = prefs.getBool('onboarded') ?? false;
-    loggedIn = prefs.getBool('loggedIn') ?? false;
-    isAdmin = prefs.getBool('isAdmin') ?? false;
-    notifOn = prefs.getBool('notifOn') ?? true;
-    name = prefs.getString('name') ?? '';
-    email = prefs.getString('email') ?? '';
-    notifs = prefs.getStringList('notifs') ?? [];
-    orders = (jsonDecode(prefs.getString('orders') ?? '[]') as List)
-        .map((e) => Order.fromJson(e as Map<String, dynamic>))
-        .toList();
-    priceOv = (jsonDecode(prefs.getString('prices') ?? '{}') as Map<String, dynamic>).map((k, v) => MapEntry(k, v as int));
-    final prices = priceOv;
-    final off = prefs.getStringList('inactive') ?? [];
-    for (final g in games) {
-      g.active = !off.contains(g.id);
+  List<Order> orders = [];
+  List<String> notifs = [];
+  List<String> inactive = [];
+  Map<String, int> priceOv = {};
+  bool notifOn = true;
+  String busyId = '';
+
+  // ---- fasad sesi & katalog ----
+  List<Game> get games => catalog.games;
+  Game? game(String id) => catalog.byId(id);
+  bool get loggedIn => session.signedIn;
+  bool get isAdmin => session.isAdmin;
+  String get name => session.user?.name ?? '';
+  String get email => session.user?.email ?? '';
+  void finishOnboarding() => session.finishOnboarding();
+  Future<void> logout() => session.logout();
+
+  @override
+  void dispose() {
+    session.removeListener(notifyListeners);
+    catalog.removeListener(notifyListeners);
+    super.dispose();
+  }
+
+  void _applyOverrides(List<Game> list) {
+    for (final g in list) {
+      if (inactive.contains(g.id)) g.active = false;
       for (final p in g.products) {
-        final v = prices[p.id];
-        if (v is int) p.price = v;
+        final v = priceOv[p.id];
+        if (v != null) p.price = v;
       }
     }
   }
 
   void _commit() {
-    prefs.setBool('onboarded', onboarded);
-    prefs.setBool('loggedIn', loggedIn);
-    prefs.setBool('isAdmin', isAdmin);
     prefs.setBool('notifOn', notifOn);
-    prefs.setString('name', name);
-    prefs.setString('email', email);
     prefs.setStringList('notifs', notifs);
     prefs.setString('orders', jsonEncode(orders.map((o) => o.toJson()).toList()));
     prefs.setString('prices', jsonEncode(priceOv));
-    prefs.setStringList('inactive', [for (final g in games) if (!g.active) g.id]);
+    prefs.setStringList('inactive', inactive);
     notifyListeners();
   }
 
@@ -67,41 +81,15 @@ class AppCtl extends ChangeNotifier {
     return null;
   }
 
-  Game? game(String id) {
-    for (final g in games) {
-      if (g.id == id) return g;
-    }
-    return null;
-  }
-
-  void _session(String n, String e, bool admin) {
-    name = n; email = e; isAdmin = admin; loggedIn = true;
+  void setNotif(bool v) {
+    notifOn = v;
     _commit();
   }
 
-  String? login(String e, String p) {
-    e = e.trim().toLowerCase();
-    if (e == 'admin@nerofy.demo' && p == 'admin123') { _session('Admin Demo', e, true); return null; }
-    if (e == 'user@nerofy.demo' && p == 'user123') { _session('Pengguna Demo', e, false); return null; }
-    final u = (jsonDecode(prefs.getString('users') ?? '{}') as Map<String, dynamic>)[e];
-    if (u != null && u['pass'] == p) { _session(u['name'] as String, e, false); return null; }
-    return 'Email atau kata sandi salah';
+  void clearNotifs() {
+    notifs = [];
+    _commit();
   }
-
-  String? register(String n, String e, String p) {
-    e = e.trim().toLowerCase();
-    final users = jsonDecode(prefs.getString('users') ?? '{}') as Map<String, dynamic>;
-    if (users.containsKey(e) || e.endsWith('@nerofy.demo')) return 'Email sudah terdaftar';
-    users[e] = {'name': n.trim(), 'pass': p};
-    prefs.setString('users', jsonEncode(users));
-    _session(n.trim(), e, false);
-    return null;
-  }
-
-  void logout() { loggedIn = false; isAdmin = false; _commit(); }
-  void finishOnboarding() { onboarded = true; _commit(); }
-  void setNotif(bool v) { notifOn = v; _commit(); }
-  void clearNotifs() { notifs = []; _commit(); }
 
   Order createOrder(Game g, Product p, String uid, String sid) {
     final now = DateTime.now();
@@ -125,7 +113,10 @@ class AppCtl extends ChangeNotifier {
 
   void setMethod(String id, String m) {
     final o = order(id);
-    if (o != null && o.status == 'pending') { o.method = m; _commit(); }
+    if (o != null && o.status == 'pending') {
+      o.method = m;
+      _commit();
+    }
   }
 
   /// Hanya order PENDING yang bisa berubah; mencegah proses ganda.
@@ -176,20 +167,28 @@ class AppCtl extends ChangeNotifier {
     _commit();
   }
 
-  void setPrice(Product p, int v) { p.price = v; priceOv[p.id] = v; _commit(); }
-  void toggleGame(Game g, bool v) { g.active = v; _commit(); }
+  void setPrice(Product p, int v) {
+    p.price = v;
+    priceOv[p.id] = v;
+    _commit();
+  }
+
+  void toggleGame(Game g, bool v) {
+    g.active = v;
+    inactive = [for (final x in games) if (!x.active) x.id];
+    _commit();
+  }
 
   void reset() {
-    games = seedGames();
     priceOv = {};
+    inactive = [];
     orders = [];
     notifs = [];
     _commit();
+    catalog.load(force: true);
   }
 
   int get revenue => orders.where((o) => o.status == 'success').fold(0, (s, o) => s + o.total);
   int get profit => (revenue * 0.07).round();
   int count(List<String> st) => orders.where((o) => st.contains(o.status)).length;
 }
-
-final appProvider = ChangeNotifierProvider<AppCtl>((ref) => AppCtl());

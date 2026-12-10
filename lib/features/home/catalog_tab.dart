@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nerofy/core/ui.dart';
-import 'package:nerofy/demo/demo_state.dart';
 import 'package:nerofy/features/home/game_card.dart';
+import 'package:nerofy/state/providers.dart';
 
 class CatalogTab extends ConsumerStatefulWidget {
   const CatalogTab({super.key});

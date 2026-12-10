@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nerofy/core/ui.dart';
-import 'package:nerofy/demo/demo_state.dart';
 import 'package:nerofy/domain/models.dart';
 import 'package:nerofy/features/orders/order_tile.dart';
+import 'package:nerofy/state/providers.dart';
 
 class HistoryTab extends ConsumerStatefulWidget {
   const HistoryTab({super.key});

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:nerofy/core/ui.dart';
-import 'package:nerofy/demo/demo_state.dart';
+import 'package:nerofy/state/providers.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});

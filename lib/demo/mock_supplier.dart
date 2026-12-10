@@ -1,5 +1,4 @@
 import 'dart:math';
-import 'package:nerofy/data/catalog_fallback.dart';
 import 'package:nerofy/domain/models.dart';
 
 class SupplierResult {
@@ -10,7 +9,8 @@ class SupplierResult {
 /// Supplier tiruan. Tidak ada request jaringan. Semua hasil adalah SIMULASI (DEMO).
 class MockSupplierService {
   final _rnd = Random();
-  Future<List<Game>> getProducts() async => seedGames();
+  /// Katalog kini datang dari CatalogRepository; supplier tiruan tidak punya katalog sendiri.
+  Future<List<Game>> getProducts() async => const [];
   Future<int> getBalance() async => 25000000;
   Future<SupplierResult> submitOrder(Order o) async {
     await Future.delayed(const Duration(milliseconds: 1200));

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:nerofy/core/ui.dart';
-import 'package:nerofy/demo/demo_state.dart';
+import 'package:nerofy/state/providers.dart';
 
 class ProfileTab extends ConsumerWidget {
   const ProfileTab({super.key});
