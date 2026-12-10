@@ -1,13 +1,30 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'admin.dart';
-import 'data.dart';
-import 'screens.dart';
-import 'ui.dart';
+import 'package:nerofy/core/ui.dart';
+import 'package:nerofy/data/catalog_fallback.dart';
+import 'package:nerofy/demo/demo_state.dart';
+import 'package:nerofy/features/admin/admin_page.dart';
+import 'package:nerofy/features/auth/login_page.dart';
+import 'package:nerofy/features/checkout/checkout_page.dart';
+import 'package:nerofy/features/checkout/method_page.dart';
+import 'package:nerofy/features/checkout/pay_page.dart';
+import 'package:nerofy/features/checkout/processing_page.dart';
+import 'package:nerofy/features/checkout/success_page.dart';
+import 'package:nerofy/features/game/account_page.dart';
+import 'package:nerofy/features/game/game_detail_page.dart';
+import 'package:nerofy/features/game/products_page.dart';
+import 'package:nerofy/features/home/home_shell.dart';
+import 'package:nerofy/features/home/search_page.dart';
+import 'package:nerofy/features/onboarding/onboarding_page.dart';
+import 'package:nerofy/features/onboarding/splash_page.dart';
+import 'package:nerofy/features/orders/order_detail_page.dart';
+import 'package:nerofy/features/profile/about_page.dart';
+import 'package:nerofy/features/profile/help_page.dart';
+import 'package:nerofy/features/profile/notifications_page.dart';
+import 'package:nerofy/features/profile/settings_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

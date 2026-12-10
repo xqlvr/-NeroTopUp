@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'data.dart';
+import 'package:nerofy/domain/models.dart';
 
 const kBg = Color(0xFFFFFFFF), kBg2 = Color(0xFFF5F6F8), kText = Color(0xFF17191F);
 const kSub = Color(0xFF858B98), kAccent = Color(0xFF4778E8), kBorder = Color(0xFFE9EBEF);

@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nerofy/data.dart';
+import 'package:nerofy/core/format.dart';
+import 'package:nerofy/data/catalog_fallback.dart';
+import 'package:nerofy/demo/demo_state.dart';
+import 'package:nerofy/domain/models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
