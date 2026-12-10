@@ -8,16 +8,38 @@ import 'package:nerofy/state/providers.dart';
 class ProductsPage extends ConsumerStatefulWidget {
   final String id;
   const ProductsPage(this.id, {super.key});
+
   @override
   ConsumerState<ProductsPage> createState() => _ProdState();
 }
 
 class _ProdState extends ConsumerState<ProductsPage> {
   String? sel;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => ref.read(catalogProvider).ensureProducts(widget.id));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final g = ref.watch(appProvider).game(widget.id);
+    final cat = ref.watch(catalogProvider);
+    final g = cat.byId(widget.id);
     if (g == null) return const Pg('Nominal', EmptyState(Icons.error_outline, 'Game tidak ditemukan'));
+
+    final err = cat.productsError(g.id);
+    if (err != null) return Pg('Pilih Nominal', RetryState(err, () => cat.ensureProducts(g.id)));
+    if (!g.productsLoaded) {
+      return Pg(
+        'Pilih Nominal',
+        ListView(padding: const EdgeInsets.all(20), children: [
+          for (var i = 0; i < 6; i++) const Padding(padding: EdgeInsets.only(bottom: 10), child: SizedBox(height: 56, child: Skel())),
+        ]),
+      );
+    }
+    if (g.products.isEmpty) return const Pg('Pilih Nominal', EmptyState(Icons.inventory_2_outlined, 'Belum ada nominal untuk game ini'));
+
     final kids = <Widget>[];
     String? last;
     for (final p in g.products) {
@@ -46,7 +68,7 @@ class _ProdState extends ConsumerState<ProductsPage> {
     return Pg(
       'Pilih Nominal',
       ListView(padding: const EdgeInsets.all(20), children: kids),
-      bottom: Btn('Lanjut', sel == null ? null : () => context.push('/game/${g.id}/account?p=$sel')),
+      bottom: Btn('Lanjut', sel == null ? null : () => context.push('/game/${g.id}/account?p=${Uri.encodeQueryComponent(sel!)}')),
     );
   }
 }
