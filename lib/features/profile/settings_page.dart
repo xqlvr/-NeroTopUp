@@ -15,6 +15,7 @@ class SettingsPage extends ConsumerWidget {
         const ListTile(contentPadding: EdgeInsets.zero, title: Text('Bahasa'), trailing: Text('Indonesia')),
         const ListTile(contentPadding: EdgeInsets.zero, title: Text('Mata uang'), trailing: Text('IDR')),
         const ListTile(contentPadding: EdgeInsets.zero, title: Text('Zona waktu'), trailing: Text('Asia/Jakarta')),
+        ListTile(contentPadding: EdgeInsets.zero, title: const Text('Mode'), trailing: Text(ref.watch(configProvider).demo ? 'DEMO (lokal)' : 'Terhubung ke server')),
         gap(16),
         Btn('Reset Data Demo', () => showDialog<void>(
               context: context,

@@ -33,7 +33,7 @@ class ProfileTab extends ConsumerWidget {
       tile(Icons.settings_outlined, 'Pengaturan', '/settings'),
       tile(Icons.help_outline, 'Pusat Bantuan', '/help'),
       tile(Icons.info_outline, 'Tentang Nerofy', '/about'),
-      if (a.isAdmin) tile(Icons.admin_panel_settings_outlined, 'Mode Admin (DEMO)', '/admin'),
+      if (a.isAdmin && ref.watch(configProvider).demo) tile(Icons.admin_panel_settings_outlined, 'Mode Admin (DEMO)', '/admin'),
       gap(6),
       Btn('Keluar', () {
         a.logout();

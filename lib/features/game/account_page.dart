@@ -19,6 +19,7 @@ class _AccState extends ConsumerState<AccountPage> {
   @override
   Widget build(BuildContext context) {
     final a = ref.watch(appProvider);
+    final demo = ref.watch(configProvider).demo;
     final g = a.game(widget.id);
     Product? p;
     if (g != null) {
@@ -41,8 +42,13 @@ class _AccState extends ConsumerState<AccountPage> {
           ]),
         ),
         const DemoBanner(text: 'DEMO: ID tidak diverifikasi ke server game.'),
+        if (!demo)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: Text('Pemesanan dan pembayaran sungguhan belum tersedia di versi ini.', style: TextStyle(color: kSub, fontSize: 12)),
+          ),
       ]),
-      bottom: Btn('Buat Pesanan', () {
+      bottom: Btn(demo ? 'Buat Pesanan' : 'Pemesanan segera hadir', !demo ? null : () {
         if (!f.currentState!.validate()) return;
         if (prod.first && a.claimed(g.id, uid.text.trim(), prod.id)) {
           toast(context, 'Bonus top up pertama untuk ID ini sudah diklaim (simulasi)');
