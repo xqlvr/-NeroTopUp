@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: 'URL API backend (HTTPS), mis. https://api.contoh.id/api/v1. Kosongkan untuk build DEMO.'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   build:
@@ -13,6 +19,27 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Tentukan mode build
+        id: mode
+        env:
+          API_URL: ${{ github.event.inputs.api_base_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "${API_URL:-}" ]; then
+            echo "defines=--dart-define=DEMO=true" >> "$GITHUB_OUTPUT"
+            echo "artifact=nerofy-demo-apk" >> "$GITHUB_OUTPUT"
+            echo "Mode: DEMO (tanpa backend)"
+          else
+            re='^https://[A-Za-z0-9._:/@%-]+$'
+            if [[ ! "$API_URL" =~ $re ]]; then
+              echo "::error::api_base_url harus diawali https:// dan hanya berisi karakter URL biasa"
+              exit 1
+            fi
+            echo "defines=--dart-define=API_BASE_URL=${API_URL%/}" >> "$GITHUB_OUTPUT"
+            echo "artifact=nerofy-api-apk" >> "$GITHUB_OUTPUT"
+            echo "Mode: API (${API_URL%/})"
+          fi
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -36,6 +63,8 @@ jobs:
             cp -rn "$TMP/scaffold/android/." android/
             rm -rf android/app/src/main/kotlin/com/nerofy/nerofy android/app/src/main/java/com/nerofy/nerofy
             find android/app -maxdepth 1 -name 'build.gradle*' -exec sed -i 's/com\.nerofy\.nerofy/com.nerofy.app/g' {} +
+            find android/app -maxdepth 1 -name 'build.gradle*' -exec sed -i 's/minSdk = flutter\.minSdkVersion/minSdk = maxOf(flutter.minSdkVersion, 23)/; s/minSdkVersion flutter\.minSdkVersion/minSdkVersion Math.max(flutter.minSdkVersion, 23)/' {} +
+            grep -n 'minSdk' android/app/build.gradle* || true
           fi
 
       - name: Install dependencies
@@ -48,11 +77,11 @@ jobs:
         run: flutter test
 
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release ${{ steps.mode.outputs.defines }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: nerofy-release-apk
+          name: ${{ steps.mode.outputs.artifact }}
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
