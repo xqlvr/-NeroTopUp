@@ -11,6 +11,7 @@
 ## 1.3.0 (Tahap 3: order dan pembayaran)
 - Backend: order (state machine, idempotensi, harga dan biaya di server), pembayaran + webhook aman, `payments:simulate`, job pemrosesan, kedaluwarsa/rekonsiliasi terjadwal.
 - App: checkout, metode bayar (biaya per channel dari server), halaman bayar (VA/QR/deeplink, hitung mundur), polling status, riwayat dan detail dari server.
+- Opsional: adapter Midtrans sandbox (`PAYMENT_DRIVER=midtrans`), lihat `docs/MIDTRANS-SANDBOX.md`.
 - `tools/check_imports.py` (nama proyek dan SDK) dan `tools/secret_scan.sh`, dijalankan di CI. Perbaikan impor di `main.dart` dan `app.dart`.
 
 ## 1.2.0 (Tahap 2: app terhubung ke backend)

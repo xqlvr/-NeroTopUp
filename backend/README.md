@@ -71,6 +71,9 @@ Semua pembayaran = **mock/sandbox**. `nerofy.live_payments` sengaja `false` samp
 2. `docker compose exec api php artisan payments:simulate NRF-<id order> paid` (lewat jalur webhook yang sama dengan produksi). Dalam beberapa detik status berubah `paid -> processing -> success` dan app menampilkannya.
 3. Skenario lain: `... expired` / `failed`; `--event=abc` dua kali = webhook duplikat; ID pemain berakhiran `0000` = supplier gagal (order `failed` + `needs_refund`), berakhiran `9999` = supplier macet (tetap `processing`).
 
+### Memakai Midtrans sandbox (opsional)
+Default tetap `PAYMENT_DRIVER=mock`. Untuk mencoba gateway sungguhan (SANDBOX, tanpa uang nyata), ikuti `../docs/MIDTRANS-SANDBOX.md`. Adapter menolak kunci selain `SB-Mid-server-...` dan URL non-sandbox, dan `live_payments` terkunci `false` sampai Tahap 4. Melewati langkah ini tidak memengaruhi apa pun: semua alur tetap bisa diuji dengan Mock dan `payments:simulate`.
+
 ## Keputusan penting
 - **SKU stabil**: `slug-game:slug-nama` dibuat sekali. Importer mencocokkan lewat `import_key` dan TIDAK pernah menulis ulang `sku`, `supplier_sku`, harga, `cost_price`, `margin_percent`, status aktif, atau path gambar. `--update-meta` hanya memperbarui nama, deskripsi, regex ID, warna, kategori. Produk yang tidak ada lagi di `catalog.json` DINONAKTIFKAN (bukan dihapus, riwayat order tetap valid) dan tidak diaktifkan kembali otomatis bila muncul lagi; game yang hilang dari katalog juga dinonaktifkan.
 - **`cost_price` = ESTIMASI** sampai Tahap 4. Nilai awalnya hanya `harga jual / (1 + margin)` dengan margin 7% dari prototype, BUKAN harga modal sebenarnya. Jangan dipakai untuk laporan laba atau keputusan harga sebelum sinkron supplier menimpanya (ditandai juga di komentar migrasi, model Product, dan CatalogImporter).
