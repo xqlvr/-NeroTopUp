@@ -1,3 +1,12 @@
+x-api-env: &api-env
+  DB_HOST: db
+  DB_PASSWORD: nerofy_dev
+  MAIL_HOST: mailpit
+  APP_URL: http://localhost:8000
+  QUEUE_CONNECTION: database
+  # Isi 1 untuk menguji pembaruan token otomatis: ACCESS_TOKEN_TTL_MINUTES=1 docker compose up -d
+  ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-15}
+
 services:
   db:
     image: postgres:16-alpine
@@ -27,13 +36,7 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    environment:
-      DB_HOST: db
-      DB_PASSWORD: nerofy_dev
-      MAIL_HOST: mailpit
-      APP_URL: http://localhost:8000
-      # Isi 1 untuk menguji pembaruan token otomatis: ACCESS_TOKEN_TTL_MINUTES=1 docker compose up -d
-      ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-15}
+    environment: *api-env
     volumes:
       - ./:/app
       - ../assets:/assets:ro
@@ -43,6 +46,38 @@ services:
       php artisan migrate --force &&
       php artisan catalog:import &&
       php artisan serve --host=0.0.0.0 --port=8000"
+
+  # Pekerja antrean: memproses order yang sudah dibayar (supplier tiruan).
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *api-env
+    volumes:
+      - ./:/app
+      - ../assets:/assets:ro
+    restart: unless-stopped
+    command: ["bash", "-lc", "until [ -f vendor/autoload.php ] && [ -f .env ] && php artisan migrate:status >/dev/null 2>&1; do sleep 3; done; exec php artisan queue:work --sleep=1 --tries=1"]
+
+  # Penjadwal: orders:expire (tiap menit) dan payments:reconcile (tiap 5 menit).
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    working_dir: /app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *api-env
+    volumes:
+      - ./:/app
+      - ../assets:/assets:ro
+    restart: unless-stopped
+    command: ["bash", "-lc", "until [ -f vendor/autoload.php ] && [ -f .env ] && php artisan migrate:status >/dev/null 2>&1; do sleep 3; done; exec php artisan schedule:work"]
 
 volumes:
   pgdata:

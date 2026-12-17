@@ -49,6 +49,28 @@ php artisan test                     # butuh database nerofy_test (lihat phpunit
 
 Format error: `{"error":{"code","message",...}}`. Kode penting: `validation_error`, `unauthenticated`, `rate_limited` (+`retry_after`), `otp_invalid`, `otp_expired`, `otp_locked`, `name_required`, `refresh_invalid`, `refresh_reused`, `mail_not_configured`, `mail_failed` (503).
 
+## Order dan pembayaran (Tahap 3)
+Semua pembayaran = **mock/sandbox**. `nerofy.live_payments` sengaja `false` sampai Tahap 4: tidak ada pesanan atau pembayaran nyata, dan di `APP_ENV=production` pembayaran mock ditolak.
+
+| Metode | Path (`/api/v1`, Bearer kecuali webhook) | Keterangan |
+|---|---|---|
+| POST | `/orders` | Header `Idempotency-Key` wajib. Body: `sku`, `target_user_id`, `target_server_id`. Harga dan biaya dihitung server |
+| GET | `/orders`, `/orders/{id}` | Riwayat dan status (app memoll `GET /orders/{id}`) |
+| GET | `/orders/{id}/channels` | Channel aktif beserta biaya admin dan total untuk order ini |
+| POST | `/orders/{id}/pay` | Body `{channel}`. Channel sama = pembayaran yang sama; channel lain membatalkan yang lama dan menghitung ulang biaya |
+| GET | `/payment-channels` | Aturan biaya (`fee_flat`, `fee_percent`, `expiry_minutes`) |
+| POST | `/webhooks/{provider}` | Publik; dijaga tanda tangan gateway (bukan token) |
+
+**Status order:** `pending -> paid -> processing -> success | failed | expired | refunded` (tabel transisi: `OrderStateMachine`; setiap transisi tercatat di `order_events`). `failed -> refunded` dan penanda `needs_refund` disiapkan untuk refund otomatis di Tahap 4.
+**Biaya admin** disimpan per channel di `payment_channels` (`fee_flat` awal Rp1.000, `fee_percent` 0). Masa berlaku: 60 menit untuk VA/QRIS/minimarket, 15 menit untuk e-wallet.
+**Webhook:** tanda tangan, nominal harus sama, anti-duplikat (`payment_events` unik per `provider+event_key`), status diambil ulang dari gateway, galat sementara dibalas 503 agar gateway mengulang. Pembayaran yang masuk setelah order ditutup atau bonus pertama yang sudah diklaim = order tidak diproses dan ditandai `needs_refund`.
+**Antrean/jadwal:** order `paid` diproses job `ProcessOrder` (supplier tiruan); `orders:expire` (tiap menit) dan `payments:reconcile` (tiap 5 menit) mengurus kedaluwarsa dan webhook yang hilang. Di Docker, service `worker` dan `scheduler` menjalankannya; dengan `php artisan serve` (Opsi B) antrean `sync` memprosesnya langsung.
+
+### Menguji seluruh alur hanya dengan Mock
+1. `docker compose up -d --build`, lalu app: login, pilih game, produk, isi ID, pilih metode. App menampilkan VA/QR palsu.
+2. `docker compose exec api php artisan payments:simulate NRF-<id order> paid` (lewat jalur webhook yang sama dengan produksi). Dalam beberapa detik status berubah `paid -> processing -> success` dan app menampilkannya.
+3. Skenario lain: `... expired` / `failed`; `--event=abc` dua kali = webhook duplikat; ID pemain berakhiran `0000` = supplier gagal (order `failed` + `needs_refund`), berakhiran `9999` = supplier macet (tetap `processing`).
+
 ## Keputusan penting
 - **SKU stabil**: `slug-game:slug-nama` dibuat sekali. Importer mencocokkan lewat `import_key` dan TIDAK pernah menulis ulang `sku`, `supplier_sku`, harga, `cost_price`, `margin_percent`, status aktif, atau path gambar. `--update-meta` hanya memperbarui nama, deskripsi, regex ID, warna, kategori. Produk yang tidak ada lagi di `catalog.json` DINONAKTIFKAN (bukan dihapus, riwayat order tetap valid) dan tidak diaktifkan kembali otomatis bila muncul lagi; game yang hilang dari katalog juga dinonaktifkan.
 - **`cost_price` = ESTIMASI** sampai Tahap 4. Nilai awalnya hanya `harga jual / (1 + margin)` dengan margin 7% dari prototype, BUKAN harga modal sebenarnya. Jangan dipakai untuk laporan laba atau keputusan harga sebelum sinkron supplier menimpanya (ditandai juga di komentar migrasi, model Product, dan CatalogImporter).
