@@ -23,6 +23,7 @@ class PaymentWebhookTest extends TestCase
     {
         parent::setUp();
         Mail::fake();
+config(['queue.default' => 'null']);
         $this->seedCatalog();
     }
 
