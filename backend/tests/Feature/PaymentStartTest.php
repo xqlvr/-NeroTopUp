@@ -87,6 +87,7 @@ class PaymentStartTest extends TestCase
         [, $id] = $this->newOrder('a@example.com');
         $this->freshGuards();
         $b = $this->login('b@example.com');
+$this->freshGuards();
         $this->payWith($b, $id, 'qris')->assertStatus(404);
     }
 
