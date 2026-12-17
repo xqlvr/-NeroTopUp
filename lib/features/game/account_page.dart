@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:nerofy/core/errors.dart';
 import 'package:nerofy/core/format.dart';
+import 'package:nerofy/core/idempotency.dart';
 import 'package:nerofy/core/ui.dart';
 import 'package:nerofy/domain/models.dart';
 import 'package:nerofy/state/providers.dart';
@@ -16,6 +18,41 @@ class AccountPage extends ConsumerStatefulWidget {
 class _AccState extends ConsumerState<AccountPage> {
   final f = GlobalKey<FormState>();
   final uid = TextEditingController(), sid = TextEditingController();
+  String _key = newIdempotencyKey();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    uid.dispose();
+    sid.dispose();
+    super.dispose();
+  }
+
+  /// Mode server: pesanan dibuat di server (harga dan biaya dihitung di sana). Kunci idempotensi dipertahankan saat
+  /// jaringan gagal supaya percobaan ulang tidak membuat pesanan ganda; galat lain memulai percobaan baru.
+  Future<void> _createServer(Game g, Product prod) async {
+    if (!f.currentState!.validate()) return;
+    if (ref.read(catalogProvider).offline) {
+      toast(context, 'Tidak bisa memesan saat offline. Sambungkan internet lalu coba lagi.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final o = await ref.read(ordersProvider).createOrder(
+            sku: prod.id,
+            targetUserId: uid.text.trim(),
+            targetServerId: g.needsServer ? sid.text.trim() : null,
+            idempotencyKey: _key,
+          );
+      if (!mounted) return;
+      context.pushReplacement('/checkout/${o.id}');
+    } catch (e) {
+      if (!(e is ApiException && e.isTransient)) _key = newIdempotencyKey();
+      if (mounted) toast(context, friendlyError(e));
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final a = ref.watch(appProvider);
@@ -29,6 +66,17 @@ class _AccState extends ConsumerState<AccountPage> {
     }
     if (g == null || p == null) return const Pg('Data Akun', EmptyState(Icons.error_outline, 'Produk tidak ditemukan'));
     final prod = p;
+
+    void createDemo() {
+      if (!f.currentState!.validate()) return;
+      if (prod.first && a.claimed(g.id, uid.text.trim(), prod.id)) {
+        toast(context, 'Bonus top up pertama untuk ID ini sudah diklaim (simulasi)');
+        return;
+      }
+      final o = a.createOrder(g, prod, uid.text.trim(), sid.text.trim());
+      context.pushReplacement('/checkout/${o.id}');
+    }
+
     return Pg(
       'Data Akun',
       ListView(padding: const EdgeInsets.all(20), children: [
@@ -42,21 +90,12 @@ class _AccState extends ConsumerState<AccountPage> {
           ]),
         ),
         const DemoBanner(text: 'DEMO: ID tidak diverifikasi ke server game.'),
-        if (!demo)
-          const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: Text('Pemesanan dan pembayaran sungguhan belum tersedia di versi ini.', style: TextStyle(color: kSub, fontSize: 12)),
-          ),
+        if (!demo) const SandboxBanner(),
       ]),
-      bottom: Btn(demo ? 'Buat Pesanan' : 'Pemesanan segera hadir', !demo ? null : () {
-        if (!f.currentState!.validate()) return;
-        if (prod.first && a.claimed(g.id, uid.text.trim(), prod.id)) {
-          toast(context, 'Bonus top up pertama untuk ID ini sudah diklaim (simulasi)');
-          return;
-        }
-        final o = a.createOrder(g, prod, uid.text.trim(), sid.text.trim());
-        context.pushReplacement('/checkout/${o.id}');
-      }),
+      bottom: Btn(
+        demo ? 'Buat Pesanan' : (_busy ? 'Memproses...' : 'Lanjut ke Pembayaran'),
+        _busy ? null : (demo ? createDemo : () => _createServer(g, prod)),
+      ),
     );
   }
 }

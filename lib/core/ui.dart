@@ -220,3 +220,18 @@ class RetryState extends StatelessWidget {
         ),
       );
 }
+
+/// Selalu tampil (berbeda dengan DemoBanner): pembayaran lewat gateway sandbox/mock, bukan uang nyata.
+class SandboxBanner extends StatelessWidget {
+  const SandboxBanner({super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: kAccent.withOpacity(.08), borderRadius: BorderRadius.circular(14)),
+        child: const Row(children: [
+          Icon(Icons.science_outlined, size: 18, color: kAccent),
+          SizedBox(width: 8),
+          Expanded(child: Text('SANDBOX: pembayaran dan top up hanya uji coba, bukan uang nyata.', style: TextStyle(fontSize: 12, color: kAccent))),
+        ]),
+      );
+}

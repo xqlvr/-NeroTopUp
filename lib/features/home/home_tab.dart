@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:nerofy/core/ui.dart';
 import 'package:nerofy/features/home/game_card.dart';
 import 'package:nerofy/features/orders/order_tile.dart';
+import 'package:nerofy/features/orders/server_order_tile.dart';
 import 'package:nerofy/state/providers.dart';
 
 class HomeTab extends ConsumerWidget {
@@ -12,6 +13,7 @@ class HomeTab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final a = ref.watch(appProvider);
+    final demo = ref.watch(configProvider).demo;
     final cat = ref.watch(catalogProvider);
     final loading = cat.loading && cat.games.isEmpty;
     final popular = cat.games.where((g) => g.popular).take(8).toList();
@@ -50,7 +52,9 @@ class HomeTab extends ConsumerWidget {
           else
             gameGrid(popular.isEmpty ? cat.games.take(8).toList() : popular),
           title('Transaksi Terbaru'),
-          if (a.orders.isEmpty)
+          if (!demo)
+            const ServerRecentOrders()
+          else if (a.orders.isEmpty)
             const SizedBox(height: 160, child: EmptyState(Icons.receipt_long_outlined, 'Belum ada transaksi'))
           else
             for (final o in a.orders.take(3)) OrderTile(o),

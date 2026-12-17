@@ -10,3 +10,7 @@ Ubah isi katalog di tools/gen_catalog.py lalu jalankan `python3 tools/gen_catalo
 ## Tahap 2
 Login OTP sungguhan (mode server) atau OTP palsu `123456` (DEMO), token aman, refresh otomatis, katalog dari API dengan cache
 dan fallback offline, pemuatan produk per game dengan status memuat/galat/coba lagi, banner offline, tarik untuk menyegarkan.
+
+## Tahap 3
+Order dengan kunci idempotensi, harga/biaya dihitung server, biaya admin per channel (database), pembayaran via gateway MOCK
+(VA, QRIS, e-wallet, minimarket), webhook bertanda tangan + anti-duplikat, polling status, kedaluwarsa otomatis, supplier tiruan.
