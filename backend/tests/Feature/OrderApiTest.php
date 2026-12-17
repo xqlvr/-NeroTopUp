@@ -26,7 +26,10 @@ class OrderApiTest extends TestCase
     {
         $this->freshGuards();
 
-        return $this->login($email);
+        $tokens = $this->login($email);
+        $this->freshGuards();
+
+        return $tokens;
     }
 
     private function placeOrder(array $tokens, array $body = self::BODY, ?string $key = 'key-aaaaaaaa')
