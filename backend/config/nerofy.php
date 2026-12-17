@@ -14,6 +14,21 @@ return [
         'verify_per_ip' => ['max' => 30, 'decay' => 600],
     ],
 
+    'orders' => [
+        // Batas waktu menyelesaikan pembayaran sebelum pembayaran dipilih (setelah itu mengikuti masa berlaku channel).
+        'pending_ttl_minutes' => (int) env('ORDER_PENDING_TTL_MINUTES', 60),
+    ],
+
+    'payments' => [
+        // Pembayaran pending yang lebih tua dari ini direkonsiliasi ke gateway (jaga-jaga webhook hilang).
+        'reconcile_after_minutes' => (int) env('PAYMENT_RECONCILE_AFTER_MINUTES', 3),
+    ],
+
+    'supplier_poll' => [
+        'max_attempts' => (int) env('SUPPLIER_POLL_MAX_ATTEMPTS', 20),
+        'delay_seconds' => (int) env('SUPPLIER_POLL_DELAY_SECONDS', 10),
+    ],
+
     'tokens' => [
         // Access token BERUMUR PENDEK. Jangan dinaikkan tanpa alasan kuat (ada tes yang menjaganya <= 30).
         'access_ttl_minutes' => (int) env('ACCESS_TOKEN_TTL_MINUTES', 15),
