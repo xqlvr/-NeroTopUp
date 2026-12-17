@@ -14,6 +14,9 @@ return [
         'verify_per_ip' => ['max' => 30, 'decay' => 600],
     ],
 
+    // TETAP false sampai Tahap 4: tidak ada pembayaran/pesanan nyata sebelum itu. Semua pembayaran = sandbox/mock.
+    'live_payments' => false,
+
     'orders' => [
         // Batas waktu menyelesaikan pembayaran sebelum pembayaran dipilih (setelah itu mengikuti masa berlaku channel).
         'pending_ttl_minutes' => (int) env('ORDER_PENDING_TTL_MINUTES', 60),
