@@ -7,6 +7,7 @@ const statusLabel = {
   'processing': 'Diproses',
   'success': 'Berhasil',
   'failed': 'Gagal',
+  'refunded': 'Dikembalikan',
   'expired': 'Kedaluwarsa',
 };
 

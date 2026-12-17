@@ -3,11 +3,14 @@
 namespace App\Providers;
 
 use App\Contracts\PaymentGateway;
+use App\Events\OrderPaid;
+use App\Listeners\QueueOrderProcessing;
 use App\Contracts\SupplierService;
 use App\Services\Mock\MockPaymentGateway;
 use App\Services\Mock\MockSupplierService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -30,6 +33,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+
+        RateLimiter::for('orders', fn (Request $r) => Limit::perMinute(30)->by($r->user()?->id ?: $r->ip()));
         RateLimiter::for('api', fn (Request $r) => Limit::perMinute(120)->by($r->user()?->id ?: $r->ip()));
 
         if ($this->app->isProduction() && in_array(config('mail.default'), ['log', 'array'], true)) {

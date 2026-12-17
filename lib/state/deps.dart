@@ -6,17 +6,20 @@ import 'package:nerofy/core/api/token_store.dart';
 import 'package:nerofy/core/config.dart';
 import 'package:nerofy/data/auth_repository.dart';
 import 'package:nerofy/data/catalog_repository.dart';
+import 'package:nerofy/data/order_repository.dart';
 import 'package:nerofy/demo/demo_state.dart';
 import 'package:nerofy/state/catalog.dart';
+import 'package:nerofy/state/orders.dart';
 import 'package:nerofy/state/session.dart';
 
 /// Seluruh dependensi app dirakit di satu tempat. Mode DEMO memakai repository lokal; selain itu API.
 class Deps {
-  Deps({required this.config, required this.session, required this.catalog, required this.app});
+  Deps({required this.config, required this.session, required this.catalog, required this.orders, required this.app});
 
   final AppConfig config;
   final SessionController session;
   final CatalogController catalog;
+  final OrderController orders;
   final AppCtl app;
 
   static Future<Deps> create(AppConfig config) async {
@@ -40,21 +43,29 @@ class Deps {
     Dio? dio,
     AuthRepository? authRepo,
     CatalogRepository? catalogRepo,
+    OrderRepository? orderRepo,
   }) {
     late final SessionController session;
     final AuthRepository auth;
     final CatalogRepository repo;
+    final OrderRepository orderSource;
     if (config.demo) {
       auth = authRepo ?? DemoAuthRepository(prefs);
       repo = catalogRepo ?? DemoCatalogRepository(catalogJson);
+      orderSource = orderRepo ?? const UnavailableOrderRepository();
     } else {
       final store = tokenStore ?? SecureTokenStore();
       final api = ApiClient(baseUrl: config.apiBaseUrl, store: store, dio: dio, onSessionExpired: () => session.onSessionExpired());
       auth = authRepo ?? ApiAuthRepository(api: api, store: store, prefs: prefs);
       repo = catalogRepo ?? ApiCatalogRepository(api: api, prefs: prefs, fallbackJson: catalogJson, activeSlugs: activeSlugs);
+      orderSource = orderRepo ?? ApiOrderRepository(api);
     }
     session = SessionController(repo: auth, prefs: prefs);
     final catalog = CatalogController(repo);
-    return Deps(config: config, session: session, catalog: catalog, app: AppCtl(prefs: prefs, session: session, catalog: catalog));
+    final orders = OrderController(orderSource);
+    session.addListener(() {
+      if (!session.signedIn) orders.clear(); // keluar akun: kosongkan pesanan pengguna sebelumnya
+    });
+    return Deps(config: config, session: session, catalog: catalog, orders: orders, app: AppCtl(prefs: prefs, session: session, catalog: catalog));
   }
 }

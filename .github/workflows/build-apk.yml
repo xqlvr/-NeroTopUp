@@ -70,6 +70,12 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Pindai kunci rahasia
+        run: bash tools/secret_scan.sh
+
+      - name: Periksa impor Dart (nama proyek dan SDK)
+        run: python3 tools/check_imports.py
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
