@@ -3,17 +3,38 @@
 Laravel + PostgreSQL. Hanya backend yang boleh memegang kunci payment gateway dan supplier (tahap 3 dan 4).
 
 ## Menjalankan lokal
+
+### Opsi A: hanya Docker (tanpa PHP di komputer)
 ```bash
 cd backend
-docker compose up -d                 # Postgres + Mailpit (email OTP di http://localhost:8025)
+docker compose up -d --build        # Postgres, Mailpit, dan API (build pertama beberapa menit)
+docker compose logs -f api          # tunggu "Server running on [http://0.0.0.0:8000]"
+curl http://localhost:8000/api/v1/health
+curl http://localhost:8000/api/v1/catalog/games
+```
+- Email OTP masuk ke Mailpit: http://localhost:8025
+- Akun staf: `docker compose exec api php artisan nerofy:admin saya@example.com --name="Nama Saya"`
+- Uji refresh token otomatis: `ACCESS_TOKEN_TTL_MINUTES=1 docker compose up -d`
+- Tes backend: `docker compose exec db createdb -U nerofy nerofy_test` (sekali), lalu `docker compose exec api php artisan test`
+- Di Linux, file `vendor/` dan `.env` yang dibuat container dimiliki root; bila mengganggu: `sudo chown -R $USER backend`
+- Hentikan: `docker compose down` (data tetap di volume `pgdata`; hapus dengan `down -v`)
+
+### Opsi B: PHP 8.3 + Composer di komputer
+```bash
+cd backend
+docker compose up -d db mailpit      # hanya Postgres dan Mailpit
 bash setup.sh                        # skeleton Laravel (sekali), composer install, Sanctum, .env, APP_KEY
 php artisan migrate
 php artisan catalog:import           # membaca ../assets/catalog.json (idempoten)
-php artisan nerofy:admin you@mail.com --name="Nama Anda"
-php artisan serve                    # http://localhost:8000/api/v1/health
-php artisan test                     # butuh Postgres (DB_* di phpunit.xml / env)
+php artisan serve --host=0.0.0.0     # http://localhost:8000/api/v1/health
+php artisan test                     # butuh database nerofy_test (lihat phpunit.xml)
 ```
 `setup.sh` membuat skeleton Laravel hanya jika `artisan` belum ada dan TIDAK menimpa file Nerofy (bootstrap/app.php, routes, config, migrasi users, dst).
+
+### Menyambungkan app Flutter
+- Emulator Android: `flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000/api/v1`
+- HP fisik (satu Wi-Fi, port 8000 diizinkan firewall): ganti `10.0.2.2` dengan IP LAN komputer.
+- Build rilis hanya HTTPS; HTTP hanya diizinkan di build debug.
 
 ## Endpoint (`/api/v1`)
 | Metode | Path | Keterangan |

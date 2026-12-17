@@ -8,4 +8,6 @@ flutter create --org com.nerofy --project-name nerofy --platforms=android "$TMP/
 cp -rn "$TMP/scaffold/android/." android/
 rm -rf android/app/src/main/kotlin/com/nerofy/nerofy android/app/src/main/java/com/nerofy/nerofy
 find android/app -maxdepth 1 -name 'build.gradle*' -exec sed -i 's/com\.nerofy\.nerofy/com.nerofy.app/g' {} +
+find android/app -maxdepth 1 -name 'build.gradle*' -exec sed -i 's/minSdk = flutter\.minSdkVersion/minSdk = maxOf(flutter.minSdkVersion, 23)/; s/minSdkVersion flutter\.minSdkVersion/minSdkVersion Math.max(flutter.minSdkVersion, 23)/' {} +
+grep -n 'minSdk' android/app/build.gradle* || true
 echo "Scaffold Android siap (applicationId com.nerofy.app)."

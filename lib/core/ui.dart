@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'data.dart';
+import 'package:nerofy/core/config.dart';
+import 'package:nerofy/domain/models.dart';
 
 const kBg = Color(0xFFFFFFFF), kBg2 = Color(0xFFF5F6F8), kText = Color(0xFF17191F);
 const kSub = Color(0xFF858B98), kAccent = Color(0xFF4778E8), kBorder = Color(0xFFE9EBEF);
@@ -136,7 +137,9 @@ class DemoBanner extends StatelessWidget {
   final String text;
   const DemoBanner({super.key, this.text = 'DEMO: semua pembayaran & top up hanya simulasi. Tidak ada uang atau item game nyata.'});
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => !AppConfig.fromEnvironment().demo
+      ? const SizedBox.shrink()
+      : Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(color: kAccent.withOpacity(.08), borderRadius: BorderRadius.circular(14)),
         child: Row(children: [
@@ -159,18 +162,17 @@ class GameArt extends StatelessWidget {
   final BorderRadius br;
   const GameArt(this.g, {super.key, this.icon = 44, this.br = const BorderRadius.vertical(top: Radius.circular(18))});
   @override
-  Widget build(BuildContext context) => ClipRRect(
-        borderRadius: br,
-        child: SizedBox.expand(
-          child: Image.asset(
-            g.image, fit: BoxFit.cover, cacheWidth: 480,
-            errorBuilder: (c, e, s) => Container(
-              decoration: BoxDecoration(gradient: LinearGradient(colors: [g.color.withOpacity(.95), g.color.withOpacity(.65)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
-              child: Center(child: Icon(g.icon, size: icon, color: Colors.white)),
-            ),
-          ),
-        ),
-      );
+  Widget build(BuildContext context) {
+    Widget fallback(BuildContext c, Object e, StackTrace? s) => Container(
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [g.color.withOpacity(.95), g.color.withOpacity(.65)], begin: Alignment.topLeft, end: Alignment.bottomRight)),
+          child: Center(child: Icon(g.icon, size: icon, color: Colors.white)),
+        );
+    // Aset bawaan (assets/games/<id>.png); URL (CDN) dipakai bila server mengirim path http(s).
+    final art = g.image.startsWith('http')
+        ? Image.network(g.image, fit: BoxFit.cover, cacheWidth: 480, errorBuilder: fallback)
+        : Image.asset(g.image, fit: BoxFit.cover, cacheWidth: 480, errorBuilder: fallback);
+    return ClipRRect(borderRadius: br, child: SizedBox.expand(child: art));
+  }
 }
 
 class KV extends StatelessWidget {
@@ -183,5 +185,38 @@ class KV extends StatelessWidget {
           Expanded(child: Text(k, style: const TextStyle(color: kSub))),
           Flexible(child: Text(v, textAlign: TextAlign.right, style: const TextStyle(fontWeight: FontWeight.w600))),
         ]),
+      );
+}
+
+class OfflineBanner extends StatelessWidget {
+  const OfflineBanner({super.key});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: kBg2, borderRadius: BorderRadius.circular(14), border: Border.all(color: kBorder)),
+        child: const Row(children: [
+          Icon(Icons.cloud_off_outlined, size: 18, color: kSub),
+          SizedBox(width: 8),
+          Expanded(child: Text('Offline: menampilkan data tersimpan. Harga dan ketersediaan bisa berbeda.', style: TextStyle(fontSize: 12, color: kSub))),
+        ]),
+      );
+}
+
+class RetryState extends StatelessWidget {
+  const RetryState(this.message, this.onRetry, {super.key});
+  final String message;
+  final VoidCallback onRetry;
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.cloud_off_outlined, size: 48, color: kSub),
+            gap(12),
+            Text(message, textAlign: TextAlign.center, style: const TextStyle(color: kSub)),
+            gap(16),
+            SizedBox(width: 200, child: Btn('Coba Lagi', onRetry, secondary: true)),
+          ]),
+        ),
       );
 }

@@ -6,3 +6,7 @@ Data tersimpan di SharedPreferences.
 208 game, nominal reguler, Bonus Top Up Pertama (sekali per ID per paket), dan Pass & Membership per game.
 Gambar placeholder orisinal. Untuk artwork sendiri, timpa assets/games/<id>.png (daftar id: tools/game_ids.txt).
 Ubah isi katalog di tools/gen_catalog.py lalu jalankan `python3 tools/gen_catalog.py` (butuh Pillow).
+
+## Tahap 2
+Login OTP sungguhan (mode server) atau OTP palsu `123456` (DEMO), token aman, refresh otomatis, katalog dari API dengan cache
+dan fallback offline, pemuatan produk per game dengan status memuat/galat/coba lagi, banner offline, tarik untuk menyegarkan.
